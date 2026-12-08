@@ -13,6 +13,7 @@ export default defineConfig({
       '@dev2linkedin/configuration': path.resolve(__dirname, 'packages/configuration/src/index.ts'),
       '@dev2linkedin/project-detection': path.resolve(__dirname, 'packages/project-detection/src/index.ts'),
       '@dev2linkedin/completion-engine': path.resolve(__dirname, 'packages/completion-engine/src/index.ts'),
+      '@dev2linkedin/security-scanner': path.resolve(__dirname, 'packages/security-scanner/src/index.ts'),
     },
   },
 });

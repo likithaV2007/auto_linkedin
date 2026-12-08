@@ -1,0 +1,242 @@
+import * as crypto from 'node:crypto';
+import type {
+  LinkedInPostDraft,
+  PostGenerationOptions,
+  PostStyle,
+  PostVersion,
+  ProjectAnalysisResult,
+  ProjectManifest,
+} from '@dev2linkedin/shared-types';
+
+export const LINKEDIN_MAX_CHARS = 3000;
+export const MAX_HASHTAGS = 6;
+
+export function countCharacters(text: string): { count: number; remaining: number; withinLimit: boolean } {
+  const count = text.length;
+  return {
+    count,
+    remaining: LINKEDIN_MAX_CHARS - count,
+    withinLimit: count <= LINKEDIN_MAX_CHARS,
+  };
+}
+
+export class HashtagGenerator {
+  public generate(technologies: string[], frameworks: string[], limit = MAX_HASHTAGS): string[] {
+    const raw = [...technologies, ...frameworks, 'SoftwareEngineering', 'BuildInPublic'];
+    const tags = new Set<string>();
+    for (const item of raw) {
+      const cleaned = item.replace(/[^a-zA-Z0-9]/g, '');
+      if (cleaned.length >= 2) {
+        tags.add(`#${cleaned}`);
+      }
+      if (tags.size >= limit) break;
+    }
+    return Array.from(tags);
+  }
+
+  public normalize(hashtags: string[], limit = MAX_HASHTAGS): string[] {
+    const result: string[] = [];
+    for (const tag of hashtags) {
+      const clean = tag.trim().replace(/^#+/, '').replace(/[^a-zA-Z0-9_]/g, '');
+      if (clean.length > 0 && !result.includes(`#${clean}`)) {
+        result.push(`#${clean}`);
+      }
+      if (result.length >= limit) break;
+    }
+    return result;
+  }
+}
+
+export class PostTemplateManager {
+  public buildHook(projectName: string, style: PostStyle, includeEmojis: boolean): string {
+    const prefix = includeEmojis ? '🚀 ' : '';
+    switch (style) {
+      case 'technical-showcase':
+        return `${prefix}Under the hood of ${projectName}: architecture & engineering highlights.`;
+      case 'development-journey':
+        return `${prefix}What I learned building ${projectName}.`;
+      case 'new-project-launch':
+        return `${prefix}Introducing ${projectName}.`;
+      case 'portfolio-showcase':
+        return `${prefix}Project Spotlight: ${projectName}.`;
+      case 'learning-achievement':
+        return `${prefix}Milestone reached on ${projectName}!`;
+      case 'professional-announcement':
+      default:
+        return `${prefix}Excited to share my latest work on ${projectName}.`;
+    }
+  }
+}
+
+export class PostValidator {
+  public isValidGithubUrl(url: string): boolean {
+    try {
+      const parsed = new URL(url);
+      return (
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        (parsed.hostname === 'github.com' || parsed.hostname.endsWith('.github.com'))
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  public validateDraft(draft: Pick<LinkedInPostDraft, 'fullText' | 'hashtags' | 'githubUrl'>): {
+    valid: boolean;
+    errors: string[];
+  } {
+    const errors: string[] = [];
+    if (draft.fullText.trim().length === 0) {
+      errors.push('Post content cannot be empty.');
+    }
+    if (draft.fullText.length > LINKEDIN_MAX_CHARS) {
+      errors.push(`Post exceeds LinkedIn limit of ${LINKEDIN_MAX_CHARS} characters.`);
+    }
+    if (draft.hashtags.length > MAX_HASHTAGS) {
+      errors.push(`Hashtags exceed maximum limit of ${MAX_HASHTAGS}.`);
+    }
+    if (draft.githubUrl && !this.isValidGithubUrl(draft.githubUrl)) {
+      errors.push('Repository link must be a valid GitHub URL.');
+    }
+    return { valid: errors.length === 0, errors };
+  }
+}
+
+export class PostGenerationService {
+  private readonly templates = new PostTemplateManager();
+  private readonly hashtagGen = new HashtagGenerator();
+  private readonly validator = new PostValidator();
+
+  public generateFromProject(
+    project: ProjectManifest,
+    options: PostGenerationOptions,
+    analysis?: ProjectAnalysisResult | null,
+  ): LinkedInPostDraft {
+    const projectName = analysis?.projectName ?? project.projectName;
+    const description =
+      options.customDescription?.trim() ||
+      analysis?.description ||
+      project.readmeSummary ||
+      project.description ||
+      `${projectName} is a ${project.projectType} project.`;
+
+    const technologies = analysis?.mainTechnologies?.length
+      ? analysis.mainTechnologies
+      : project.languages;
+    const frameworks = analysis?.frameworks?.length ? analysis.frameworks : project.frameworks;
+
+    const hook = this.templates.buildHook(projectName, options.style, options.includeEmojis);
+    const verifiedFeatures =
+      analysis?.features?.map((f) => `- ${f.claim} (${f.evidenceSource})`).slice(0, 4) ?? [];
+
+    const techLine =
+      technologies.length > 0 || frameworks.length > 0
+        ? `Tech stack: ${[...technologies, ...frameworks].join(', ')}.`
+        : '';
+
+    const hashtags = options.includeHashtags
+      ? this.hashtagGen.generate(technologies, frameworks)
+      : [];
+
+    const validGithubUrl =
+      options.githubUrl && this.validator.isValidGithubUrl(options.githubUrl)
+        ? options.githubUrl
+        : project.gitRemote && this.validator.isValidGithubUrl(project.gitRemote)
+          ? project.gitRemote
+          : null;
+
+    const parts = [
+      hook,
+      '',
+      description,
+      ...(verifiedFeatures.length > 0 ? ['', 'Verified highlights:', ...verifiedFeatures] : []),
+      ...(techLine ? ['', techLine] : []),
+      ...(validGithubUrl ? ['', `Repository: ${validGithubUrl}`] : []),
+      '',
+      'Feedback and thoughts from fellow developers are welcome!',
+      ...(hashtags.length > 0 ? ['', hashtags.join(' ')] : []),
+    ];
+
+    const fullText = parts.join('\n').slice(0, LINKEDIN_MAX_CHARS);
+    const now = new Date().toISOString();
+    const version: PostVersion = {
+      versionId: crypto.randomUUID(),
+      content: fullText,
+      hashtags,
+      createdAt: now,
+      note: `Generated (${options.style}, ${options.tone})`,
+    };
+
+    return {
+      draftId: crypto.randomUUID(),
+      projectId: project.projectId,
+      style: options.style,
+      hook,
+      body: description,
+      hashtags,
+      githubUrl: validGithubUrl,
+      fullText,
+      characterCount: fullText.length,
+      status: 'draft',
+      versions: [version],
+      updatedAt: now,
+    };
+  }
+}
+
+export class DraftManager {
+  private readonly drafts = new Map<string, LinkedInPostDraft>();
+
+  public save(draft: LinkedInPostDraft): LinkedInPostDraft {
+    this.drafts.set(draft.draftId, draft);
+    return draft;
+  }
+
+  public updateContent(
+    draftId: string,
+    fullText: string,
+    hashtags: string[],
+    note = 'Manual edit',
+  ): LinkedInPostDraft | null {
+    const existing = this.drafts.get(draftId);
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    const nextVersion: PostVersion = {
+      versionId: crypto.randomUUID(),
+      content: fullText,
+      hashtags,
+      createdAt: now,
+      note,
+    };
+    const updated: LinkedInPostDraft = {
+      ...existing,
+      fullText,
+      hashtags,
+      characterCount: fullText.length,
+      versions: [nextVersion, ...existing.versions],
+      updatedAt: now,
+    };
+    this.drafts.set(draftId, updated);
+    return updated;
+  }
+
+  public requestApproval(draftId: string): LinkedInPostDraft | null {
+    const existing = this.drafts.get(draftId);
+    if (!existing) return null;
+    const updated: LinkedInPostDraft = {
+      ...existing,
+      status: 'pending-approval',
+      updatedAt: new Date().toISOString(),
+    };
+    this.drafts.set(draftId, updated);
+    return updated;
+  }
+
+  public list(): LinkedInPostDraft[] {
+    return Array.from(this.drafts.values());
+  }
+
+  public get(draftId: string): LinkedInPostDraft | undefined {
+    return this.drafts.get(draftId);
+  }
+}

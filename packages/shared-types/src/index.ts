@@ -121,6 +121,153 @@ export interface CompletionEvent {
   createdAt: string;
 }
 
+export type SecuritySeverity = 'Critical' | 'High' | 'Medium' | 'Low' | 'Informational';
+
+export type SecurityFindingCategory =
+  | 'secret'
+  | 'sensitive-file'
+  | 'entropy'
+  | 'gitignore'
+  | 'pii';
+
+export interface SecurityFinding {
+  id: string;
+  ruleId: string;
+  title: string;
+  severity: SecuritySeverity;
+  category: SecurityFindingCategory;
+  filePath: string;
+  line?: number;
+  maskedSnippet: string;
+  remediation: string;
+  confidence: 'high' | 'medium' | 'low';
+  resolved: boolean;
+}
+
+export interface SecurityAuditRecord {
+  scanId: string;
+  timestamp: string;
+  workspaceRoot: string;
+  filesScanned: number;
+  filesExcluded: number;
+  findingCounts: Record<SecuritySeverity, number>;
+  blocked: boolean;
+  durationMs: number;
+  timedOut: boolean;
+}
+
+export interface SecurityReport {
+  scanId: string;
+  timestamp: string;
+  blocked: boolean;
+  blockReason?: string;
+  findings: SecurityFinding[];
+  audit: SecurityAuditRecord;
+}
+
+export interface SanitizedProjectManifest {
+  projectId: string;
+  projectName: string;
+  projectType: string;
+  languages: string[];
+  frameworks: string[];
+  readmeSummary: string;
+  gitBranch: string | null;
+  cloudConsentGranted: boolean;
+  fieldsIncluded: string[];
+}
+
+export interface GitHubUploadManifest {
+  includedFiles: string[];
+  excludedFiles: string[];
+  stagedFilesVerified: boolean;
+  blockedBySecurity: boolean;
+}
+
+export type AIProviderId = 'openai' | 'gemini';
+
+export interface EvidenceClaim {
+  claim: string;
+  evidenceSource: string;
+}
+
+export interface ProjectAnalysisResult {
+  analysisId: string;
+  projectId: string;
+  provider: AIProviderId;
+  projectName: string;
+  projectCategory: string;
+  description: string;
+  mainTechnologies: string[];
+  frameworks: string[];
+  architecture: string;
+  features: EvidenceClaim[];
+  backendComponents: string[];
+  frontendComponents: string[];
+  integrations: string[];
+  deploymentInfo: string | null;
+  evidenceSources: string[];
+  missingInformation: string[];
+  securityWarnings: string[];
+  showcaseReadiness: 'ready' | 'needs-info' | 'blocked';
+  createdAt: string;
+}
+
+export type PostStyle =
+  | 'professional-announcement'
+  | 'technical-showcase'
+  | 'development-journey'
+  | 'new-project-launch'
+  | 'portfolio-showcase'
+  | 'learning-achievement';
+
+export interface PostGenerationOptions {
+  style: PostStyle;
+  tone: 'professional' | 'storytelling' | 'technical';
+  length: 'short' | 'medium' | 'long';
+  language: string;
+  includeHashtags: boolean;
+  includeEmojis: boolean;
+  technicalDetail: 'low' | 'medium' | 'high';
+  githubUrl?: string;
+  customDescription?: string;
+  targetAudience?: string;
+}
+
+export interface PostVersion {
+  versionId: string;
+  content: string;
+  hashtags: string[];
+  createdAt: string;
+  note: string;
+}
+
+export interface LinkedInPostDraft {
+  draftId: string;
+  projectId: string;
+  style: PostStyle;
+  hook: string;
+  body: string;
+  hashtags: string[];
+  githubUrl: string | null;
+  fullText: string;
+  characterCount: number;
+  status: 'draft' | 'pending-approval';
+  versions: PostVersion[];
+  updatedAt: string;
+}
+
+export type GitHubVisibility = 'public' | 'private';
+
+export interface GitHubRepositoryRecord {
+  name: string;
+  owner: string;
+  url: string;
+  visibility: GitHubVisibility;
+  branch: string;
+  pushedAt: string;
+}
+
 export interface DashboardState {
   productName: string;
   extensionVersion: string;
@@ -130,6 +277,14 @@ export interface DashboardState {
   detectedProjects: ProjectManifest[];
   selectedProjectId: string | null;
   completionEvents: CompletionEvent[];
+  securityReport: SecurityReport | null;
+  sanitizedManifest: SanitizedProjectManifest | null;
+  githubUploadManifest: GitHubUploadManifest | null;
+  cloudAiConsent: boolean;
+  aiProvider: AIProviderId;
+  aiAnalysis: ProjectAnalysisResult | null;
+  postDrafts: LinkedInPostDraft[];
+  githubHistory: GitHubRepositoryRecord[];
   integrations: IntegrationState[];
   recentActivity: ActivityItem[];
   pendingApprovals: ApprovalItem[];
@@ -144,6 +299,12 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:refresh' }
   | { type: 'webview:selectProject'; projectId: string }
   | { type: 'webview:markComplete'; projectId?: string }
+  | { type: 'webview:runSecurityScan' }
+  | { type: 'webview:setCloudConsent'; granted: boolean }
+  | { type: 'webview:setAiProvider'; provider: AIProviderId }
+  | { type: 'webview:generatePost'; style: PostStyle; tone: 'professional' | 'storytelling' | 'technical' }
+  | { type: 'webview:saveDraft'; draftId: string; fullText: string; hashtags: string[] }
+  | { type: 'webview:requestPostApproval'; draftId: string }
   | { type: 'webview:runCommand'; command: 'analyseProject' | 'generatePost' | 'openSettings' };
 
 export type ExtensionToWebviewMessage =

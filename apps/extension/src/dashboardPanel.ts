@@ -4,11 +4,18 @@ import type {
   CompletionEvent,
   DashboardState,
   ExtensionToWebviewMessage,
+  GitHubUploadManifest,
   NavSectionId,
   ProjectManifest,
+  SecurityReport,
 } from '@dev2linkedin/shared-types';
 import { validateWebviewMessage } from '@dev2linkedin/validation';
 import { scanWorkspace } from '@dev2linkedin/project-detection';
+import {
+  buildSanitizedProjectManifest,
+  SecurityScanCache,
+  SecurityScanner,
+} from '@dev2linkedin/security-scanner';
 import type { CompletionEngine } from '@dev2linkedin/completion-engine';
 import { detectWorkspaceInfo } from './workspace';
 import type { ExtensionLogger } from './logger';
@@ -18,6 +25,11 @@ export class DashboardPanelManager implements vscode.Disposable {
   private activeSection: NavSectionId = 'dashboard';
   private detectedProjects: ProjectManifest[] = [];
   private selectedProjectId: string | null = null;
+  private securityReport: SecurityReport | null = null;
+  private githubUploadManifest: GitHubUploadManifest | null = null;
+  private cloudAiConsent = false;
+  private readonly securityScanner = new SecurityScanner();
+  private readonly securityCache = new SecurityScanCache();
   private readonly disposables: vscode.Disposable[] = [];
 
   constructor(
@@ -93,6 +105,41 @@ export class DashboardPanelManager implements vscode.Disposable {
     return this.detectedProjects;
   }
 
+  public async runSecurityScan(force = false): Promise<SecurityReport | null> {
+    const workspace = detectWorkspaceInfo();
+    if (!workspace.available || !workspace.path) {
+      this.securityReport = null;
+      this.githubUploadManifest = null;
+      this.refreshState();
+      return null;
+    }
+
+    const fingerprint = `${workspace.path}:${this.detectedProjects.length}`;
+    if (!force) {
+      const cached = this.securityCache.get(workspace.path, fingerprint);
+      if (cached) {
+        this.securityReport = cached.report;
+        this.githubUploadManifest = cached.githubManifest;
+        this.refreshState();
+        return cached.report;
+      }
+    } else {
+      this.securityCache.invalidate(workspace.path);
+    }
+
+    const result = await this.securityScanner.scanWorkspace(workspace.path);
+    this.securityCache.set(workspace.path, fingerprint, result);
+    this.securityReport = result.report;
+    this.githubUploadManifest = result.githubManifest;
+    this.logger.info('Security scan completed', {
+      scanId: result.report.scanId,
+      blocked: result.report.blocked,
+      findingsCount: result.report.findings.length,
+    });
+    this.refreshState();
+    return result.report;
+  }
+
   public getSelectedProject(): ProjectManifest | undefined {
     return (
       this.detectedProjects.find((p) => p.projectId === this.selectedProjectId) ??
@@ -134,6 +181,13 @@ export class DashboardPanelManager implements vscode.Disposable {
       case 'webview:markComplete':
         void vscode.commands.executeCommand('dev2linkedin.markProjectComplete', msg.projectId);
         break;
+      case 'webview:runSecurityScan':
+        void this.runSecurityScan(true);
+        break;
+      case 'webview:setCloudConsent':
+        this.cloudAiConsent = msg.granted;
+        this.postState();
+        break;
       case 'webview:runCommand':
         if (msg.command === 'analyseProject') {
           void vscode.commands.executeCommand('dev2linkedin.analyseProject');
@@ -153,6 +207,10 @@ export class DashboardPanelManager implements vscode.Disposable {
         : '0.1.0';
 
     const completionEvents: CompletionEvent[] = this.completionEngine?.getHistory() ?? [];
+    const selected = this.getSelectedProject();
+    const sanitizedManifest = selected
+      ? buildSanitizedProjectManifest(selected, this.cloudAiConsent)
+      : null;
 
     return {
       productName: 'Dev2LinkedIn',
@@ -163,6 +221,10 @@ export class DashboardPanelManager implements vscode.Disposable {
       detectedProjects: this.detectedProjects,
       selectedProjectId: this.selectedProjectId,
       completionEvents,
+      securityReport: this.securityReport,
+      sanitizedManifest,
+      githubUploadManifest: this.githubUploadManifest,
+      cloudAiConsent: this.cloudAiConsent,
       integrations: [
         {
           id: 'linkedin',

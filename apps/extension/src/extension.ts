@@ -63,12 +63,19 @@ export function activate(context: vscode.ExtensionContext): void {
       const workspace = detectWorkspaceInfo();
       logger?.info('Project analysis requested', workspace);
       dashboardManager.open('project-analysis');
+      const report = await dashboardManager.runSecurityScan(true);
       const projects = await dashboardManager.refreshProjects();
-      void vscode.window.showInformationMessage(
-        workspace.available
-          ? `Dev2LinkedIn: Detected ${projects.length} project(s) in "${workspace.name}".`
-          : 'Dev2LinkedIn: No active workspace folder detected.',
-      );
+      if (report?.blocked) {
+        void vscode.window.showWarningMessage(
+          `Dev2LinkedIn: Security scan blocked external uploads (${report.blockReason ?? 'critical findings'}).`,
+        );
+      } else {
+        void vscode.window.showInformationMessage(
+          workspace.available
+            ? `Dev2LinkedIn: Detected ${projects.length} project(s) in "${workspace.name}".`
+            : 'Dev2LinkedIn: No active workspace folder detected.',
+        );
+      }
     });
 
     register('dev2linkedin.markProjectComplete', () => {

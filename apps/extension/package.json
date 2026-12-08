@@ -113,6 +113,7 @@
     "@dev2linkedin/completion-engine": "workspace:*",
     "@dev2linkedin/configuration": "workspace:*",
     "@dev2linkedin/project-detection": "workspace:*",
+    "@dev2linkedin/security-scanner": "workspace:*",
     "@dev2linkedin/shared-types": "workspace:*",
     "@dev2linkedin/validation": "workspace:*"
   },

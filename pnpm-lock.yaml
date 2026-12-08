@@ -47,6 +47,9 @@ importers:
       '@dev2linkedin/project-detection':
         specifier: workspace:*
         version: link:../../packages/project-detection
+      '@dev2linkedin/security-scanner':
+        specifier: workspace:*
+        version: link:../../packages/security-scanner
       '@dev2linkedin/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -112,6 +115,16 @@ importers:
         version: 5.9.3
 
   packages/project-detection:
+    dependencies:
+      '@dev2linkedin/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  packages/security-scanner:
     dependencies:
       '@dev2linkedin/shared-types':
         specifier: workspace:*

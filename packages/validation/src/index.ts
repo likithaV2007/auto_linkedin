@@ -62,6 +62,63 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
       };
     }
 
+    case 'webview:runSecurityScan':
+      return { ok: true, value: { type: 'webview:runSecurityScan' } };
+
+    case 'webview:setCloudConsent': {
+      if (typeof record.granted !== 'boolean') {
+        return { ok: false, error: 'Invalid granted boolean for webview:setCloudConsent.' };
+      }
+      return { ok: true, value: { type: 'webview:setCloudConsent', granted: record.granted } };
+    }
+
+    case 'webview:setAiProvider': {
+      if (record.provider !== 'openai' && record.provider !== 'gemini') {
+        return { ok: false, error: 'Invalid AI provider.' };
+      }
+      return { ok: true, value: { type: 'webview:setAiProvider', provider: record.provider } };
+    }
+
+    case 'webview:generatePost': {
+      if (typeof record.style !== 'string' || typeof record.tone !== 'string') {
+        return { ok: false, error: 'Invalid style or tone for webview:generatePost.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'webview:generatePost',
+          style: record.style as any,
+          tone: record.tone as any,
+        },
+      };
+    }
+
+    case 'webview:saveDraft': {
+      if (
+        typeof record.draftId !== 'string' ||
+        typeof record.fullText !== 'string' ||
+        !Array.isArray(record.hashtags)
+      ) {
+        return { ok: false, error: 'Invalid payload for webview:saveDraft.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'webview:saveDraft',
+          draftId: record.draftId,
+          fullText: record.fullText,
+          hashtags: record.hashtags.filter((h): h is string => typeof h === 'string'),
+        },
+      };
+    }
+
+    case 'webview:requestPostApproval': {
+      if (typeof record.draftId !== 'string') {
+        return { ok: false, error: 'Invalid draftId for webview:requestPostApproval.' };
+      }
+      return { ok: true, value: { type: 'webview:requestPostApproval', draftId: record.draftId } };
+    }
+
     case 'webview:runCommand': {
       if (typeof record.command !== 'string' || !VALID_COMMANDS.has(record.command)) {
         return { ok: false, error: `Invalid command: ${String(record.command)}` };

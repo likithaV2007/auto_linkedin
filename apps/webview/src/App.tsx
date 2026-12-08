@@ -133,6 +133,13 @@ export function App(): React.ReactElement {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => vscode.postMessage({ type: 'webview:runSecurityScan' })}
+              className="px-3 py-1.5 rounded bg-panel border border-border hover:bg-white/5 text-xs font-medium"
+            >
+              Security Scan
+            </button>
+            <button
+              type="button"
               onClick={() => vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' })}
               className="px-3 py-1.5 rounded bg-panel border border-border hover:bg-white/5 text-xs font-medium"
             >
@@ -295,6 +302,109 @@ export function App(): React.ReactElement {
             )}
           </section>
         </div>
+
+        <section className="rounded-lg border border-border bg-panel p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold">Security &amp; Privacy Guard</h3>
+              <p className="text-[11px] text-muted">
+                Local-only secret scan, redacted AI manifest, and GitHub upload verification.
+              </p>
+            </div>
+            {state.securityReport ? (
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                  state.securityReport.blocked
+                    ? 'bg-red-500/20 text-red-300'
+                    : 'bg-emerald-500/20 text-emerald-300'
+                }`}
+              >
+                {state.securityReport.blocked ? 'Uploads Blocked' : 'Scan Passed'}
+              </span>
+            ) : (
+              <span className="rounded-full bg-zinc-500/20 px-2.5 py-0.5 text-[11px] text-zinc-300">
+                Not Scanned
+              </span>
+            )}
+          </div>
+
+          {state.securityReport && (
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-wrap gap-3 text-[11px] text-muted">
+                <span>Scanned: {state.securityReport.audit.filesScanned} files</span>
+                <span>Excluded: {state.securityReport.audit.filesExcluded} items</span>
+                <span>Critical: {state.securityReport.audit.findingCounts.Critical}</span>
+                <span>High: {state.securityReport.audit.findingCounts.High}</span>
+                <span>Medium: {state.securityReport.audit.findingCounts.Medium}</span>
+              </div>
+              {state.securityReport.findings.length === 0 ? (
+                <p className="text-xs text-emerald-400">No secret or sensitive file findings detected.</p>
+              ) : (
+                <ul className="space-y-2 max-h-48 overflow-y-auto">
+                  {state.securityReport.findings.map((f) => (
+                    <li
+                      key={f.id}
+                      className="rounded border border-border/60 bg-surface/60 p-2.5 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium">
+                          [{f.severity}] {f.title}
+                        </span>
+                        <span className="font-mono text-[10px] text-muted">
+                          {f.filePath}
+                          {f.line ? `:${f.line}` : ''}
+                        </span>
+                      </div>
+                      <p className="font-mono text-[11px] text-amber-300">{f.maskedSnippet}</p>
+                      <p className="text-[11px] text-muted">{f.remediation}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2 border-t border-border/60">
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <h4 className="font-semibold">AI Privacy Consent</h4>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px]">
+                  <input
+                    type="checkbox"
+                    checked={state.cloudAiConsent}
+                    onChange={(e) =>
+                      vscode.postMessage({
+                        type: 'webview:setCloudConsent',
+                        granted: e.target.checked,
+                      })
+                    }
+                  />
+                  <span>Allow sanitized cloud AI</span>
+                </label>
+              </div>
+              {state.sanitizedManifest ? (
+                <p className="text-[11px] text-muted">
+                  Fields shared if consented: {state.sanitizedManifest.fieldsIncluded.join(', ')}.
+                </p>
+              ) : (
+                <p className="text-[11px] text-muted">Select a project to preview sanitized AI metadata.</p>
+              )}
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <h4 className="font-semibold">GitHub Upload Manifest</h4>
+              {state.githubUploadManifest ? (
+                <p className="text-[11px] text-muted">
+                  Included: {state.githubUploadManifest.includedFiles.length} • Excluded:{' '}
+                  {state.githubUploadManifest.excludedFiles.length} • Staged Verified:{' '}
+                  {state.githubUploadManifest.stagedFilesVerified ? 'Yes' : 'Blocked'}
+                </p>
+              ) : (
+                <p className="text-[11px] text-muted">Run Security Scan to generate upload manifest.</p>
+              )}
+            </div>
+          </div>
+        </section>
       </main>
     </div>
   );
