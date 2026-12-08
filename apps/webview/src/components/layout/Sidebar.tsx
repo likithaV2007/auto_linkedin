@@ -27,7 +27,7 @@ export function Sidebar({
   onNavigate,
 }: SidebarProps): React.ReactElement {
   return (
-    <aside className="relative w-full md:w-64 border-b md:border-b-0 md:border-r border-border bg-sidebar p-4 flex-shrink-0 flex flex-col justify-between overflow-hidden">
+    <aside className="relative hidden xl:flex w-64 border-r border-border bg-sidebar p-4 flex-shrink-0 flex-col justify-between overflow-hidden">
       <div
         aria-hidden="true"
         className="pointer-events-none hidden md:block absolute -bottom-16 -left-16 h-56 w-56 rounded-full bg-purple/20 blur-3xl"

@@ -80,6 +80,11 @@ export class DashboardPanelManager implements vscode.Disposable {
     private readonly context: vscode.ExtensionContext,
     private readonly logger: ExtensionLogger,
     private readonly completionEngine?: CompletionEngine,
+    private readonly onSidebarSync?: (sync: {
+      activeSection: NavSectionId;
+      linkedinConnected: boolean;
+      linkedinMemberName: string | null;
+    }) => void,
   ) {
     const savedHistory = this.context.globalState?.get<unknown>('dev2linkedin.publishingHistory');
     if (savedHistory) {
@@ -813,9 +818,15 @@ export class DashboardPanelManager implements vscode.Disposable {
   }
 
   private postState(): void {
+    const state = this.buildState();
+    this.onSidebarSync?.({
+      activeSection: state.activeSection,
+      linkedinConnected: state.linkedinConnected,
+      linkedinMemberName: state.linkedinMemberName,
+    });
     this.postMessage({
       type: 'extension:state',
-      payload: this.buildState(),
+      payload: state,
     });
   }
 

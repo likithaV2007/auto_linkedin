@@ -5,6 +5,7 @@ const {
   showErrorMessage,
   showInformationMessage,
   createTreeView,
+  registerWebviewViewProvider,
   createOutputChannel,
   getMockWorkspaceFolders,
   setMockWorkspaceFolders,
@@ -17,6 +18,7 @@ const {
     showErrorMessage: vi.fn(),
     showInformationMessage: vi.fn(),
     createTreeView: vi.fn(() => ({ dispose: vi.fn() })),
+    registerWebviewViewProvider: vi.fn(() => ({ dispose: vi.fn() })),
     createOutputChannel: vi.fn(() => ({
       appendLine: vi.fn(),
       show: vi.fn(),
@@ -32,6 +34,7 @@ const {
 vi.mock('vscode', () => ({
   window: {
     createTreeView,
+    registerWebviewViewProvider,
     createOutputChannel,
     showErrorMessage,
     showInformationMessage,
@@ -107,9 +110,9 @@ describe('Dev2LinkedIn Extension Core', () => {
 
     activate(context);
 
-    expect(createTreeView).toHaveBeenCalledWith(
+    expect(registerWebviewViewProvider).toHaveBeenCalledWith(
       'dev2linkedin.navigationView',
-      expect.objectContaining({ showCollapseAll: false }),
+      expect.any(Dev2LinkedInSidebarProvider),
     );
     expect(registeredCommands.has('dev2linkedin.openDashboard')).toBe(true);
     expect(registeredCommands.has('dev2linkedin.analyseProject')).toBe(true);
@@ -120,15 +123,23 @@ describe('Dev2LinkedIn Extension Core', () => {
     deactivate();
   });
 
-  it('provides the 3 core navigation items in the sidebar', () => {
-    const provider = new Dev2LinkedInSidebarProvider();
-    const items = provider.getChildren();
-    expect(items).toHaveLength(3);
-    expect(items.map((i) => i.label)).toEqual([
-      'Project Analysis',
-      'Post & Publish',
-      'LinkedIn Account',
-    ]);
+  it('resolves the sidebar WebviewView with the Dev2Share UI', () => {
+    const provider = new Dev2LinkedInSidebarProvider('0.1.0');
+    const mockWebviewView = {
+      webview: {
+        options: {},
+        cspSource: 'vscode-webview://test',
+        html: '',
+        postMessage: vi.fn(),
+        onDidReceiveMessage: vi.fn(),
+      },
+    } as unknown as Parameters<Dev2LinkedInSidebarProvider['resolveWebviewView']>[0];
+
+    provider.resolveWebviewView(mockWebviewView);
+    expect(mockWebviewView.webview.html).toContain('Dev2Share');
+    expect(mockWebviewView.webview.html).toContain('Project Analysis');
+    expect(mockWebviewView.webview.html).toContain('Post &amp; Publish');
+    expect(mockWebviewView.webview.html).toContain('LinkedIn Account');
   });
 
   it('detects workspace availability accurately', () => {

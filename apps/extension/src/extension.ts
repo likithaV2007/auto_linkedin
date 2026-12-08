@@ -20,12 +20,17 @@ export function activate(context: vscode.ExtensionContext): void {
   try {
     logger.info('Activating Dev2LinkedIn extension...');
 
-    const sidebarProvider = new Dev2LinkedInSidebarProvider();
-    const treeView = vscode.window.createTreeView('dev2linkedin.navigationView', {
-      treeDataProvider: sidebarProvider,
-      showCollapseAll: false,
-    });
-    context.subscriptions.push(treeView);
+    const version =
+      typeof context.extension.packageJSON?.version === 'string'
+        ? context.extension.packageJSON.version
+        : '0.1.0';
+
+    const sidebarProvider = new Dev2LinkedInSidebarProvider(version);
+    const sidebarRegistration = vscode.window.registerWebviewViewProvider(
+      Dev2LinkedInSidebarProvider.viewType,
+      sidebarProvider,
+    );
+    context.subscriptions.push(sidebarRegistration);
 
     const completionEngine = new CompletionEngine({
       enabled: config.get<boolean>('completion.enabled', true),
@@ -36,7 +41,12 @@ export function activate(context: vscode.ExtensionContext): void {
     const agentAdapter = new NullAntigravityAgentAdapter();
     logger.info(agentAdapter.getStatusMessage());
 
-    const dashboardManager = new DashboardPanelManager(context, logger, completionEngine);
+    const dashboardManager = new DashboardPanelManager(
+      context,
+      logger,
+      completionEngine,
+      (sync) => sidebarProvider.updateState(sync),
+    );
     context.subscriptions.push(dashboardManager);
 
     const register = (command: string, handler: (...args: unknown[]) => unknown) => {
