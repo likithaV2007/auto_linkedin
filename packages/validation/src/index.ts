@@ -42,6 +42,26 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
       return { ok: true, value: { type: 'webview:navigate', section: record.section } };
     }
 
+    case 'webview:selectProject': {
+      if (typeof record.projectId !== 'string' || record.projectId.trim().length === 0) {
+        return { ok: false, error: 'Invalid projectId for webview:selectProject.' };
+      }
+      return { ok: true, value: { type: 'webview:selectProject', projectId: record.projectId } };
+    }
+
+    case 'webview:markComplete': {
+      if (record.projectId !== undefined && typeof record.projectId !== 'string') {
+        return { ok: false, error: 'Invalid projectId for webview:markComplete.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'webview:markComplete',
+          projectId: record.projectId as string | undefined,
+        },
+      };
+    }
+
     case 'webview:runCommand': {
       if (typeof record.command !== 'string' || !VALID_COMMANDS.has(record.command)) {
         return { ok: false, error: `Invalid command: ${String(record.command)}` };
