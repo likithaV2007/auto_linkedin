@@ -1,0 +1,257 @@
+import React, { useEffect, useState } from 'react';
+import {
+  NAV_SECTIONS,
+  type DashboardState,
+  type ExtensionToWebviewMessage,
+  type NavSectionId,
+} from '@dev2linkedin/shared-types';
+import { getVsCodeApi } from './vscode';
+
+const vscode = getVsCodeApi();
+
+export function App(): React.ReactElement {
+  const [state, setState] = useState<DashboardState | null>(null);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent<ExtensionToWebviewMessage>) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') {
+        return;
+      }
+
+      if (msg.type === 'extension:state') {
+        setState(msg.payload);
+        setIsLoading(false);
+        setError(null);
+      } else if (msg.type === 'extension:loading') {
+        setIsLoading(msg.isLoading);
+      } else if (msg.type === 'extension:error') {
+        setError(msg.message);
+        setIsLoading(false);
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    vscode.postMessage({ type: 'webview:ready' });
+
+    return () => {
+      window.removeEventListener('message', handleMessage);
+    };
+  }, []);
+
+  const navigate = (section: NavSectionId) => {
+    vscode.postMessage({ type: 'webview:navigate', section });
+  };
+
+  if (isLoading && !state) {
+    return (
+      <main className="min-h-screen bg-surface text-fg flex items-center justify-center p-6">
+        <div className="text-center space-y-2" role="status" aria-live="polite">
+          <div className="h-6 w-6 mx-auto rounded-full border-2 border-accent border-t-transparent animate-spin" />
+          <p className="text-sm text-muted">Loading Dev2LinkedIn Dashboard...</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (error && !state) {
+    return (
+      <main className="min-h-screen bg-surface text-fg flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-lg border border-red-500/40 bg-panel p-5 space-y-3" role="alert">
+          <h1 className="text-base font-semibold text-red-400">Unable to load dashboard</h1>
+          <p className="text-sm text-muted">{error}</p>
+          <button
+            type="button"
+            onClick={() => vscode.postMessage({ type: 'webview:refresh' })}
+            className="px-3 py-1.5 rounded bg-accent hover:bg-accentHover text-white text-xs font-medium"
+          >
+            Retry
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  if (!state) {
+    return (
+      <main className="min-h-screen bg-surface text-fg flex items-center justify-center p-6">
+        <p className="text-sm text-muted">No dashboard state available.</p>
+      </main>
+    );
+  }
+
+  const activeNav = NAV_SECTIONS.find((s) => s.id === state.activeSection) ?? NAV_SECTIONS[0];
+
+  return (
+    <div className="min-h-screen bg-surface text-fg flex flex-col md:flex-row">
+      <aside className="w-full md:w-60 border-b md:border-b-0 md:border-r border-border bg-panel p-4 flex-shrink-0">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h1 className="text-sm font-semibold tracking-tight">{state.productName}</h1>
+            <p className="text-xs text-muted">v{state.extensionVersion}</p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            {state.extensionStatus === 'active' ? 'Active' : state.extensionStatus}
+          </span>
+        </div>
+
+        <nav aria-label="Dev2LinkedIn sections" className="space-y-1">
+          {NAV_SECTIONS.map((section) => {
+            const isActive = section.id === state.activeSection;
+            return (
+              <button
+                key={section.id}
+                type="button"
+                onClick={() => navigate(section.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`w-full text-left px-2.5 py-1.5 rounded text-xs transition-colors ${
+                  isActive
+                    ? 'bg-accent/20 text-fg font-medium border border-accent/40'
+                    : 'text-muted hover:text-fg hover:bg-white/5'
+                }`}
+              >
+                {section.label}
+              </button>
+            );
+          })}
+        </nav>
+      </aside>
+
+      <main className="flex-1 p-6 space-y-6 overflow-y-auto">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
+          <div>
+            <h2 className="text-lg font-semibold">{activeNav.label}</h2>
+            <p className="text-xs text-muted">{activeNav.description}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' })}
+              className="px-3 py-1.5 rounded bg-panel border border-border hover:bg-white/5 text-xs font-medium"
+            >
+              Analyse Project
+            </button>
+            <button
+              type="button"
+              onClick={() => vscode.postMessage({ type: 'webview:refresh' })}
+              className="px-3 py-1.5 rounded bg-accent hover:bg-accentHover text-white text-xs font-medium"
+            >
+              Refresh
+            </button>
+          </div>
+        </header>
+
+        {error && (
+          <div className="rounded border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-300" role="alert">
+            {error}
+          </div>
+        )}
+
+        <section aria-label="Project and publishing statistics" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard label="Analysed Projects" value={state.stats.analysedProjects} />
+          <StatCard label="Draft Posts" value={state.stats.draftPosts} />
+          <StatCard label="Pending Approvals" value={state.stats.pendingApprovals} />
+          <StatCard label="Published Posts" value={state.stats.publishedPosts} />
+        </section>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <section className="rounded-lg border border-border bg-panel p-4 space-y-3">
+            <h3 className="text-sm font-semibold">Current Workspace</h3>
+            {state.workspace.available ? (
+              <div className="space-y-1.5 text-xs">
+                <p>
+                  <span className="text-muted">Workspace:</span>{' '}
+                  <span className="font-medium">{state.workspace.name}</span>
+                </p>
+                <p className="truncate">
+                  <span className="text-muted">Path:</span>{' '}
+                  <span className="font-mono text-[11px]">{state.workspace.path}</span>
+                </p>
+                <p>
+                  <span className="text-muted">Detected Project:</span>{' '}
+                  <span>{state.workspace.detectedProject?.name ?? 'None'}</span>{' '}
+                  <span className="ml-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-muted">
+                    {state.workspace.detectedProject?.type ?? 'Placeholder'}
+                  </span>
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-muted">
+                No workspace folder is currently open. Open a project folder to begin.
+              </p>
+            )}
+          </section>
+
+          <section className="rounded-lg border border-border bg-panel p-4 space-y-3">
+            <h3 className="text-sm font-semibold">Integrations</h3>
+            <ul className="space-y-2">
+              {state.integrations.map((integration) => (
+                <li
+                  key={integration.id}
+                  className="flex items-start justify-between gap-3 rounded border border-border/60 bg-surface/50 p-2.5"
+                >
+                  <div>
+                    <p className="text-xs font-medium">{integration.name}</p>
+                    <p className="text-[11px] text-muted">{integration.detail}</p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-zinc-500/20 px-2 py-0.5 text-[10px] font-medium text-zinc-300 uppercase">
+                    {integration.status === 'disconnected' ? 'Disconnected' : integration.status}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <section className="rounded-lg border border-border bg-panel p-4 space-y-3">
+            <h3 className="text-sm font-semibold">Recent Activity</h3>
+            {state.recentActivity.length === 0 ? (
+              <p className="text-xs text-muted">No recent activity recorded yet.</p>
+            ) : (
+              <ul className="space-y-2">
+                {state.recentActivity.map((item) => (
+                  <li key={item.id} className="flex items-center justify-between text-xs border-b border-border/40 pb-2 last:border-0 last:pb-0">
+                    <span>{item.title}</span>
+                    <span className="text-[11px] text-muted">
+                      {new Date(item.timestamp).toLocaleTimeString()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="rounded-lg border border-border bg-panel p-4 space-y-3">
+            <h3 className="text-sm font-semibold">Pending Approvals</h3>
+            {state.pendingApprovals.length === 0 ? (
+              <p className="text-xs text-muted">
+                No posts awaiting approval. Generated drafts will appear here before publishing.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {state.pendingApprovals.map((item) => (
+                  <li key={item.id} className="text-xs">
+                    {item.title}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function StatCard({ label, value }: { label: string; value: number }): React.ReactElement {
+  return (
+    <div className="rounded-lg border border-border bg-panel p-4">
+      <p className="text-xs text-muted">{label}</p>
+      <p className="text-2xl font-semibold mt-1">{value}</p>
+    </div>
+  );
+}

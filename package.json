@@ -1,0 +1,37 @@
+{
+  "name": "dev2linkedin-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dev2LinkedIn — Antigravity-first IDE extension monorepo",
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "dev": "pnpm --filter @dev2linkedin/webview build && pnpm --filter dev2linkedin watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "eslint apps packages tests",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,css}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,css}\"",
+    "typecheck": "pnpm -r typecheck",
+    "package": "pnpm build && pnpm --filter dev2linkedin package"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.18.0",
+    "@types/node": "^22.10.5",
+    "eslint": "^9.18.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.20.0",
+    "vitest": "^3.0.4"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "@vscode/vsce-sign",
+      "keytar"
+    ]
+  }
+}

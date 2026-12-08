@@ -1,0 +1,98 @@
+{
+  "name": "dev2linkedin",
+  "displayName": "Dev2LinkedIn",
+  "description": "Turn your active codebase into high-signal LinkedIn developer posts.",
+  "version": "0.1.0",
+  "publisher": "dev2linkedin",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "dev2linkedin-sidebar",
+          "title": "Dev2LinkedIn",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "dev2linkedin-sidebar": [
+        {
+          "id": "dev2linkedin.navigationView",
+          "name": "Dev2LinkedIn"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "dev2linkedin.openDashboard",
+        "title": "Dev2LinkedIn: Open Dashboard"
+      },
+      {
+        "command": "dev2linkedin.analyseProject",
+        "title": "Dev2LinkedIn: Analyse Project"
+      },
+      {
+        "command": "dev2linkedin.generatePost",
+        "title": "Dev2LinkedIn: Generate Post"
+      },
+      {
+        "command": "dev2linkedin.openHistory",
+        "title": "Dev2LinkedIn: Open Publishing History"
+      },
+      {
+        "command": "dev2linkedin.openSettings",
+        "title": "Dev2LinkedIn: Open Settings"
+      }
+    ],
+    "configuration": {
+      "title": "Dev2LinkedIn",
+      "properties": {
+        "dev2linkedin.autoAnalyse": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically analyse workspace project metadata on startup."
+        },
+        "dev2linkedin.logLevel": {
+          "type": "string",
+          "enum": ["debug", "info", "warn", "error"],
+          "default": "info",
+          "description": "Logging verbosity for the Dev2LinkedIn output channel."
+        },
+        "dev2linkedin.defaultTone": {
+          "type": "string",
+          "enum": ["professional", "storytelling", "technical"],
+          "default": "professional",
+          "description": "Default tone for generated LinkedIn posts."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.config.mjs",
+    "watch": "node esbuild.config.mjs --watch",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "package": "vsce package --no-dependencies --allow-missing-repository"
+  },
+  "dependencies": {
+    "@dev2linkedin/configuration": "workspace:*",
+    "@dev2linkedin/shared-types": "workspace:*",
+    "@dev2linkedin/validation": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.95.0",
+    "@vscode/vsce": "^3.2.2",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.3"
+  }
+}

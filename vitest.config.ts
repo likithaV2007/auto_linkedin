@@ -1,0 +1,16 @@
+import { defineConfig } from 'vitest/config';
+import * as path from 'node:path';
+
+export default defineConfig({
+  test: {
+    environment: 'node',
+    include: ['tests/**/*.test.ts'],
+  },
+  resolve: {
+    alias: {
+      '@dev2linkedin/shared-types': path.resolve(__dirname, 'packages/shared-types/src/index.ts'),
+      '@dev2linkedin/validation': path.resolve(__dirname, 'packages/validation/src/index.ts'),
+      '@dev2linkedin/configuration': path.resolve(__dirname, 'packages/configuration/src/index.ts'),
+    },
+  },
+});
