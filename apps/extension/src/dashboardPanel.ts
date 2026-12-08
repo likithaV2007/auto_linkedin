@@ -1,11 +1,13 @@
 import * as vscode from 'vscode';
 import * as crypto from 'node:crypto';
 import type {
+  AIProviderId,
   CompletionEvent,
   DashboardState,
   ExtensionToWebviewMessage,
   GitHubUploadManifest,
   NavSectionId,
+  ProjectAnalysisResult,
   ProjectManifest,
   SecurityReport,
 } from '@dev2linkedin/shared-types';
@@ -16,6 +18,8 @@ import {
   SecurityScanCache,
   SecurityScanner,
 } from '@dev2linkedin/security-scanner';
+import { DraftManager, PostGenerationService } from '@dev2linkedin/content-generator';
+import { RepositoryHistory } from '@dev2linkedin/github-integration';
 import type { CompletionEngine } from '@dev2linkedin/completion-engine';
 import { detectWorkspaceInfo } from './workspace';
 import type { ExtensionLogger } from './logger';
@@ -28,6 +32,11 @@ export class DashboardPanelManager implements vscode.Disposable {
   private securityReport: SecurityReport | null = null;
   private githubUploadManifest: GitHubUploadManifest | null = null;
   private cloudAiConsent = false;
+  private aiProvider: AIProviderId = 'gemini';
+  private aiAnalysis: ProjectAnalysisResult | null = null;
+  private readonly postGen = new PostGenerationService();
+  private readonly draftManager = new DraftManager();
+  private readonly repoHistory = new RepositoryHistory();
   private readonly securityScanner = new SecurityScanner();
   private readonly securityCache = new SecurityScanCache();
   private readonly disposables: vscode.Disposable[] = [];
@@ -188,6 +197,40 @@ export class DashboardPanelManager implements vscode.Disposable {
         this.cloudAiConsent = msg.granted;
         this.postState();
         break;
+      case 'webview:setAiProvider':
+        this.aiProvider = msg.provider;
+        this.postState();
+        break;
+      case 'webview:generatePost': {
+        const selected = this.getSelectedProject();
+        if (selected) {
+          const draft = this.postGen.generateFromProject(
+            selected,
+            {
+              style: msg.style,
+              tone: msg.tone,
+              length: 'medium',
+              language: 'en',
+              includeHashtags: true,
+              includeEmojis: true,
+              technicalDetail: 'medium',
+            },
+            this.aiAnalysis,
+          );
+          this.draftManager.save(draft);
+          this.activeSection = 'post-studio';
+          this.postState();
+        }
+        break;
+      }
+      case 'webview:saveDraft':
+        this.draftManager.updateContent(msg.draftId, msg.fullText, msg.hashtags);
+        this.postState();
+        break;
+      case 'webview:requestPostApproval':
+        this.draftManager.requestApproval(msg.draftId);
+        this.postState();
+        break;
       case 'webview:runCommand':
         if (msg.command === 'analyseProject') {
           void vscode.commands.executeCommand('dev2linkedin.analyseProject');
@@ -212,6 +255,9 @@ export class DashboardPanelManager implements vscode.Disposable {
       ? buildSanitizedProjectManifest(selected, this.cloudAiConsent)
       : null;
 
+    const drafts = this.draftManager.list();
+    const pendingDrafts = drafts.filter((d) => d.status === 'pending-approval');
+
     return {
       productName: 'Dev2LinkedIn',
       extensionVersion: version,
@@ -225,6 +271,10 @@ export class DashboardPanelManager implements vscode.Disposable {
       sanitizedManifest,
       githubUploadManifest: this.githubUploadManifest,
       cloudAiConsent: this.cloudAiConsent,
+      aiProvider: this.aiProvider,
+      aiAnalysis: this.aiAnalysis,
+      postDrafts: drafts,
+      githubHistory: this.repoHistory.list(),
       integrations: [
         {
           id: 'linkedin',
@@ -253,11 +303,16 @@ export class DashboardPanelManager implements vscode.Disposable {
           category: 'system',
         },
       ],
-      pendingApprovals: [],
+      pendingApprovals: pendingDrafts.map((d) => ({
+        id: d.draftId,
+        title: d.hook,
+        createdAt: d.updatedAt,
+        status: 'pending' as const,
+      })),
       stats: {
         analysedProjects: this.detectedProjects.length,
-        draftPosts: 0,
-        pendingApprovals: 0,
+        draftPosts: drafts.length,
+        pendingApprovals: pendingDrafts.length,
         publishedPosts: 0,
       },
       lastUpdated: new Date().toISOString(),

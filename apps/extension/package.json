@@ -110,8 +110,11 @@
     "package": "vsce package --no-dependencies --allow-missing-repository"
   },
   "dependencies": {
+    "@dev2linkedin/ai-analysis": "workspace:*",
     "@dev2linkedin/completion-engine": "workspace:*",
     "@dev2linkedin/configuration": "workspace:*",
+    "@dev2linkedin/content-generator": "workspace:*",
+    "@dev2linkedin/github-integration": "workspace:*",
     "@dev2linkedin/project-detection": "workspace:*",
     "@dev2linkedin/security-scanner": "workspace:*",
     "@dev2linkedin/shared-types": "workspace:*",
