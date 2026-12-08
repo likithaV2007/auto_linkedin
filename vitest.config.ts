@@ -11,6 +11,8 @@ export default defineConfig({
       '@dev2linkedin/shared-types': path.resolve(__dirname, 'packages/shared-types/src/index.ts'),
       '@dev2linkedin/validation': path.resolve(__dirname, 'packages/validation/src/index.ts'),
       '@dev2linkedin/configuration': path.resolve(__dirname, 'packages/configuration/src/index.ts'),
+      '@dev2linkedin/project-detection': path.resolve(__dirname, 'packages/project-detection/src/index.ts'),
+      '@dev2linkedin/completion-engine': path.resolve(__dirname, 'packages/completion-engine/src/index.ts'),
     },
   },
 });

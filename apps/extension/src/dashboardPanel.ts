@@ -1,22 +1,29 @@
 import * as vscode from 'vscode';
 import * as crypto from 'node:crypto';
 import type {
+  CompletionEvent,
   DashboardState,
   ExtensionToWebviewMessage,
   NavSectionId,
+  ProjectManifest,
 } from '@dev2linkedin/shared-types';
 import { validateWebviewMessage } from '@dev2linkedin/validation';
+import { scanWorkspace } from '@dev2linkedin/project-detection';
+import type { CompletionEngine } from '@dev2linkedin/completion-engine';
 import { detectWorkspaceInfo } from './workspace';
 import type { ExtensionLogger } from './logger';
 
 export class DashboardPanelManager implements vscode.Disposable {
   private panel: vscode.WebviewPanel | undefined;
   private activeSection: NavSectionId = 'dashboard';
+  private detectedProjects: ProjectManifest[] = [];
+  private selectedProjectId: string | null = null;
   private readonly disposables: vscode.Disposable[] = [];
 
   constructor(
     private readonly context: vscode.ExtensionContext,
     private readonly logger: ExtensionLogger,
+    private readonly completionEngine?: CompletionEngine,
   ) {}
 
   public open(section?: NavSectionId): void {
@@ -63,6 +70,36 @@ export class DashboardPanelManager implements vscode.Disposable {
     );
   }
 
+  public async refreshProjects(): Promise<ProjectManifest[]> {
+    const workspace = detectWorkspaceInfo();
+    if (!workspace.available || !workspace.path) {
+      this.detectedProjects = [];
+      this.selectedProjectId = null;
+      this.refreshState();
+      return [];
+    }
+
+    const trusted = vscode.workspace.isTrusted ?? true;
+    this.detectedProjects = await scanWorkspace(workspace.path, workspace.name ?? 'workspace', {
+      trusted,
+    });
+    if (
+      this.detectedProjects.length > 0 &&
+      !this.detectedProjects.some((p) => p.projectId === this.selectedProjectId)
+    ) {
+      this.selectedProjectId = this.detectedProjects[0].projectId;
+    }
+    this.refreshState();
+    return this.detectedProjects;
+  }
+
+  public getSelectedProject(): ProjectManifest | undefined {
+    return (
+      this.detectedProjects.find((p) => p.projectId === this.selectedProjectId) ??
+      this.detectedProjects[0]
+    );
+  }
+
   public refreshState(): void {
     if (this.panel) {
       this.postState();
@@ -84,11 +121,18 @@ export class DashboardPanelManager implements vscode.Disposable {
     switch (msg.type) {
       case 'webview:ready':
       case 'webview:refresh':
-        this.postState();
+        void this.refreshProjects();
         break;
       case 'webview:navigate':
         this.activeSection = msg.section;
         this.postState();
+        break;
+      case 'webview:selectProject':
+        this.selectedProjectId = msg.projectId;
+        this.postState();
+        break;
+      case 'webview:markComplete':
+        void vscode.commands.executeCommand('dev2linkedin.markProjectComplete', msg.projectId);
         break;
       case 'webview:runCommand':
         if (msg.command === 'analyseProject') {
@@ -108,12 +152,17 @@ export class DashboardPanelManager implements vscode.Disposable {
         ? this.context.extension.packageJSON.version
         : '0.1.0';
 
+    const completionEvents: CompletionEvent[] = this.completionEngine?.getHistory() ?? [];
+
     return {
       productName: 'Dev2LinkedIn',
       extensionVersion: version,
       extensionStatus: 'active',
       activeSection: this.activeSection,
       workspace: detectWorkspaceInfo(),
+      detectedProjects: this.detectedProjects,
+      selectedProjectId: this.selectedProjectId,
+      completionEvents,
       integrations: [
         {
           id: 'linkedin',
@@ -144,7 +193,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       ],
       pendingApprovals: [],
       stats: {
-        analysedProjects: 0,
+        analysedProjects: this.detectedProjects.length,
         draftPosts: 0,
         pendingApprovals: 0,
         publishedPosts: 0,

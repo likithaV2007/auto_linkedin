@@ -83,6 +83,10 @@ export function App(): React.ReactElement {
   }
 
   const activeNav = NAV_SECTIONS.find((s) => s.id === state.activeSection) ?? NAV_SECTIONS[0];
+  const selectedProject =
+    state.detectedProjects.find((p) => p.projectId === state.selectedProjectId) ??
+    state.detectedProjects[0] ??
+    null;
 
   return (
     <div className="min-h-screen bg-surface text-fg flex flex-col md:flex-row">
@@ -159,25 +163,74 @@ export function App(): React.ReactElement {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <section className="rounded-lg border border-border bg-panel p-4 space-y-3">
-            <h3 className="text-sm font-semibold">Current Workspace</h3>
-            {state.workspace.available ? (
-              <div className="space-y-1.5 text-xs">
-                <p>
-                  <span className="text-muted">Workspace:</span>{' '}
-                  <span className="font-medium">{state.workspace.name}</span>
-                </p>
-                <p className="truncate">
-                  <span className="text-muted">Path:</span>{' '}
-                  <span className="font-mono text-[11px]">{state.workspace.path}</span>
-                </p>
-                <p>
-                  <span className="text-muted">Detected Project:</span>{' '}
-                  <span>{state.workspace.detectedProject?.name ?? 'None'}</span>{' '}
-                  <span className="ml-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-muted">
-                    {state.workspace.detectedProject?.type ?? 'Placeholder'}
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Detected Project</h3>
+              {state.detectedProjects.length > 1 && (
+                <select
+                  aria-label="Select detected project"
+                  value={selectedProject?.projectId ?? ''}
+                  onChange={(e) =>
+                    vscode.postMessage({ type: 'webview:selectProject', projectId: e.target.value })
+                  }
+                  className="rounded border border-border bg-surface px-2 py-1 text-xs text-fg"
+                >
+                  {state.detectedProjects.map((p) => (
+                    <option key={p.projectId} value={p.projectId}>
+                      {p.projectName} ({p.projectType})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            {selectedProject ? (
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-sm">{selectedProject.projectName}</span>
+                  <span className="rounded-full bg-accent/20 px-2 py-0.5 text-[11px] font-medium text-fg">
+                    {selectedProject.confidence}% confidence
                   </span>
+                </div>
+                <p className="text-muted">
+                  Type: <span className="text-fg">{selectedProject.projectType}</span> • Languages:{' '}
+                  <span className="text-fg">{selectedProject.languages.join(', ') || 'None'}</span>
                 </p>
+                {selectedProject.frameworks.length > 0 && (
+                  <p className="text-muted">
+                    Frameworks: <span className="text-fg">{selectedProject.frameworks.join(', ')}</span>
+                  </p>
+                )}
+                {selectedProject.gitBranch && (
+                  <p className="text-muted">
+                    Git: <span className="font-mono text-[11px] text-fg">{selectedProject.gitBranch}</span>
+                  </p>
+                )}
+                {selectedProject.readmeSummary && (
+                  <p className="text-[11px] text-muted line-clamp-2">{selectedProject.readmeSummary}</p>
+                )}
+                {selectedProject.warnings.length > 0 && (
+                  <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-300">
+                    {selectedProject.warnings.join(' ')}
+                  </div>
+                )}
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      vscode.postMessage({
+                        type: 'webview:markComplete',
+                        projectId: selectedProject.projectId,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium"
+                  >
+                    Mark Project Complete
+                  </button>
+                </div>
               </div>
+            ) : state.workspace.available ? (
+              <p className="text-xs text-muted">
+                Workspace &quot;{state.workspace.name}&quot; open. Click &quot;Analyse Project&quot; to scan.
+              </p>
             ) : (
               <p className="text-xs text-muted">
                 No workspace folder is currently open. Open a project folder to begin.

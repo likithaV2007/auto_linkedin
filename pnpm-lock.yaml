@@ -38,9 +38,15 @@ importers:
 
   apps/extension:
     dependencies:
+      '@dev2linkedin/completion-engine':
+        specifier: workspace:*
+        version: link:../../packages/completion-engine
       '@dev2linkedin/configuration':
         specifier: workspace:*
         version: link:../../packages/configuration
+      '@dev2linkedin/project-detection':
+        specifier: workspace:*
+        version: link:../../packages/project-detection
       '@dev2linkedin/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -89,7 +95,27 @@ importers:
         specifier: ^5.7.3
         version: 5.9.3
 
+  packages/completion-engine:
+    dependencies:
+      '@dev2linkedin/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
   packages/configuration:
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  packages/project-detection:
+    dependencies:
+      '@dev2linkedin/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
     devDependencies:
       typescript:
         specifier: ^5.7.3

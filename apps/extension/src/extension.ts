@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
+import * as crypto from 'node:crypto';
 import { CONFIG_SECTION, DEFAULT_CONFIG, type LogLevel } from '@dev2linkedin/configuration';
+import { CompletionEngine, NullAntigravityAgentAdapter } from '@dev2linkedin/completion-engine';
 import type { NavSectionId } from '@dev2linkedin/shared-types';
 import { ExtensionLogger } from './logger';
 import { Dev2LinkedInSidebarProvider } from './sidebar';
@@ -25,7 +27,16 @@ export function activate(context: vscode.ExtensionContext): void {
     });
     context.subscriptions.push(treeView);
 
-    const dashboardManager = new DashboardPanelManager(context, logger);
+    const completionEngine = new CompletionEngine({
+      enabled: config.get<boolean>('completion.enabled', true),
+      cooldownMs: config.get<number>('completion.cooldownMinutes', 5) * 60 * 1000,
+      excludedProjects: config.get<string[]>('completion.excludedProjects', []),
+    });
+
+    const agentAdapter = new NullAntigravityAgentAdapter();
+    logger.info(agentAdapter.getStatusMessage());
+
+    const dashboardManager = new DashboardPanelManager(context, logger, completionEngine);
     context.subscriptions.push(dashboardManager);
 
     const register = (command: string, handler: (...args: unknown[]) => unknown) => {
@@ -48,15 +59,39 @@ export function activate(context: vscode.ExtensionContext): void {
       dashboardManager.open('dashboard');
     });
 
-    register('dev2linkedin.analyseProject', () => {
+    register('dev2linkedin.analyseProject', async () => {
       const workspace = detectWorkspaceInfo();
       logger?.info('Project analysis requested', workspace);
       dashboardManager.open('project-analysis');
+      const projects = await dashboardManager.refreshProjects();
       void vscode.window.showInformationMessage(
         workspace.available
-          ? `Dev2LinkedIn: Workspace "${workspace.name}" detected. Deep project analysis will be available in Milestone 02.`
+          ? `Dev2LinkedIn: Detected ${projects.length} project(s) in "${workspace.name}".`
           : 'Dev2LinkedIn: No active workspace folder detected.',
       );
+    });
+
+    register('dev2linkedin.markProjectComplete', () => {
+      const selected = dashboardManager.getSelectedProject();
+      const projectId = selected?.projectId ?? 'workspace-default';
+      const projectName = selected?.projectName ?? detectWorkspaceInfo().name ?? 'Current Project';
+      const event = completionEngine.processSignal(
+        {
+          id: crypto.randomUUID(),
+          projectId,
+          source: 'manual',
+          strength: 'strong',
+          summary: 'Manual completion triggered by user',
+          timestamp: new Date().toISOString(),
+        },
+        projectName,
+      );
+      dashboardManager.refreshState();
+      if (event) {
+        void vscode.window.showInformationMessage(
+          `Dev2LinkedIn: "${projectName}" marked complete. Ready for post analysis.`,
+        );
+      }
     });
 
     register('dev2linkedin.generatePost', () => {

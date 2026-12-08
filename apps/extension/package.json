@@ -53,6 +53,10 @@
       {
         "command": "dev2linkedin.openSettings",
         "title": "Dev2LinkedIn: Open Settings"
+      },
+      {
+        "command": "dev2linkedin.markProjectComplete",
+        "title": "Dev2LinkedIn: Mark Project Complete"
       }
     ],
     "configuration": {
@@ -74,6 +78,27 @@
           "enum": ["professional", "storytelling", "technical"],
           "default": "professional",
           "description": "Default tone for generated LinkedIn posts."
+        },
+        "dev2linkedin.completion.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable automatic project completion signal detection."
+        },
+        "dev2linkedin.completion.cooldownMinutes": {
+          "type": "number",
+          "default": 5,
+          "description": "Cooldown in minutes between completion notifications for the same project."
+        },
+        "dev2linkedin.completion.notifyOnComplete": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when a project completion event is detected."
+        },
+        "dev2linkedin.completion.excludedProjects": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Project names or IDs excluded from automatic completion detection."
         }
       }
     }
@@ -85,7 +110,9 @@
     "package": "vsce package --no-dependencies --allow-missing-repository"
   },
   "dependencies": {
+    "@dev2linkedin/completion-engine": "workspace:*",
     "@dev2linkedin/configuration": "workspace:*",
+    "@dev2linkedin/project-detection": "workspace:*",
     "@dev2linkedin/shared-types": "workspace:*",
     "@dev2linkedin/validation": "workspace:*"
   },
