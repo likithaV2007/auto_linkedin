@@ -1,5 +1,17 @@
-# LinkedIn OAuth Authentication (`@dev2linkedin/linkedin-auth`)
+# LinkedIn Authentication (Native OAuth 2.0 PKCE)
 
-- **Official OAuth 2.0 Flow:** Authorization Code Flow with initial scope `w_member_social`.
-- **Security:** Exact redirect URI validation (`RedirectURIValidator`), single-use CSRF state tokens (`OAuthStateManager`), AES-256-GCM encrypted token storage (`TokenVault`), and server-side-only Client Secret handling.
-- **Developer Portal Setup:** Register an app in the LinkedIn Developer Portal, enable the **Share on LinkedIn** product (`w_member_social`), and configure `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_REDIRECT_URI`, `LINKEDIN_API_VERSION`, and `ENCRYPTION_KEY_REFERENCE`.
+Dev2LinkedIn uses LinkedIn's native OAuth 2.0 Authorization Code flow with PKCE (`S256`) and a dynamically allocated loopback HTTP callback bound strictly to `127.0.0.1`.
+
+## Prerequisites (LinkedIn Developer Portal)
+1. Create an application in the LinkedIn Developer Portal.
+2. Request and enable the following products:
+   - **Sign In with LinkedIn using OpenID Connect** (`openid`, `profile`)
+   - **Share on LinkedIn** (`w_member_social`)
+3. Enable **Native PKCE** for the application (required for public desktop/IDE clients without a `client_secret`).
+4. Register the loopback redirect URI pattern (`http://127.0.0.1:<port>/callback`).
+5. Provide the public `LINKEDIN_CLIENT_ID` environment variable for the extension host. Never embed a `client_secret` in the extension.
+
+## Token Storage
+- Credentials (`accessToken`, `expiresAt`, `scope`, `refreshToken`) are stored in VS Code `SecretStorage` (`dev2linkedin.linkedin.credentials`).
+- Non-secret member metadata (`sub`, `urn`, `name`) is stored separately in `globalState` (`dev2linkedin.linkedin.accountMetadata`).
+- Disconnecting deletes both credentials and metadata.

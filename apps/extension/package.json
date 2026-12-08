@@ -1,6 +1,6 @@
 {
   "name": "dev2linkedin",
-  "displayName": "Dev2LinkedIn",
+  "displayName": "Dev2Share",
   "description": "Turn your active codebase into high-signal LinkedIn developer posts.",
   "version": "0.1.0",
   "publisher": "dev2linkedin",
@@ -20,7 +20,7 @@
       "activitybar": [
         {
           "id": "dev2linkedin-sidebar",
-          "title": "Dev2LinkedIn",
+          "title": "Dev2Share",
           "icon": "media/icon.svg"
         }
       ]
@@ -29,7 +29,8 @@
       "dev2linkedin-sidebar": [
         {
           "id": "dev2linkedin.navigationView",
-          "name": "Dev2LinkedIn"
+          "name": "Dev2Share",
+          "type": "webview"
         }
       ]
     },
@@ -79,6 +80,11 @@
           "default": "professional",
           "description": "Default tone for generated LinkedIn posts."
         },
+        "dev2linkedin.linkedinApiVersion": {
+          "type": "string",
+          "default": "202501",
+          "description": "LinkedIn REST API version header (YYYYMM) used for Images, Videos, and Posts APIs."
+        },
         "dev2linkedin.completion.enabled": {
           "type": "boolean",
           "default": true,
@@ -116,6 +122,8 @@
     "@dev2linkedin/configuration": "workspace:*",
     "@dev2linkedin/content-generator": "workspace:*",
     "@dev2linkedin/github-integration": "workspace:*",
+    "@dev2linkedin/linkedin-auth": "workspace:*",
+    "@dev2linkedin/linkedin-publishing": "workspace:*",
     "@dev2linkedin/project-detection": "workspace:*",
     "@dev2linkedin/security-scanner": "workspace:*",
     "@dev2linkedin/shared-types": "workspace:*",

@@ -195,12 +195,62 @@ export class AuditLogService {
 export class HistoryManager {
   private readonly items: PublishingHistoryRecord[] = [];
 
+  constructor(private readonly maxRetention = 100) {}
+
   public add(item: PublishingHistoryRecord): void {
+    const isDuplicate = this.items.some(
+      (existing) =>
+        existing.id === item.id ||
+        (item.publicationId &&
+          existing.publicationId === item.publicationId &&
+          existing.status === 'success' &&
+          item.status === 'success'),
+    );
+    if (isDuplicate) return;
+
     this.items.unshift(item);
+    if (this.items.length > this.maxRetention) {
+      this.items.length = this.maxRetention;
+    }
   }
 
   public list(): PublishingHistoryRecord[] {
     return [...this.items];
+  }
+
+  public exportSnapshot(): { schemaVersion: number; items: PublishingHistoryRecord[] } {
+    return {
+      schemaVersion: 1,
+      items: this.list(),
+    };
+  }
+
+  public restoreSnapshot(raw: unknown): number {
+    this.items.length = 0;
+    if (!raw || typeof raw !== 'object') return 0;
+
+    const candidateList = Array.isArray(raw)
+      ? raw
+      : Array.isArray((raw as { items?: unknown }).items)
+        ? (raw as { items: unknown[] }).items
+        : [];
+
+    for (const entry of candidateList) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Partial<PublishingHistoryRecord>;
+      if (
+        typeof rec.id !== 'string' ||
+        typeof rec.projectId !== 'string' ||
+        (rec.destination !== 'linkedin' && rec.destination !== 'github') ||
+        (rec.status !== 'success' && rec.status !== 'failed') ||
+        typeof rec.timestamp !== 'string'
+      ) {
+        continue;
+      }
+      this.items.push(rec as PublishingHistoryRecord);
+      if (this.items.length >= this.maxRetention) break;
+    }
+    return this.items.length;
   }
 }
 

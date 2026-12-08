@@ -2,6 +2,7 @@ export * from './types';
 export * from './security';
 export * from './gitDetector';
 export * from './readmeParser';
+export * from './mediaDetector';
 export * from './scanner';
 export * from './adapters/nodeAdapter';
 export * from './adapters/pythonAdapter';

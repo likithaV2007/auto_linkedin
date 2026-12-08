@@ -71,6 +71,10 @@ vi.mock('vscode', () => ({
       fsPath: [base.fsPath, ...parts].join('/'),
       toString: () => [base.fsPath, ...parts].join('/'),
     }),
+    file: (fsPath: string) => ({
+      fsPath,
+      toString: () => fsPath,
+    }),
   },
   ViewColumn: { One: 1 },
   TreeItem: class {
@@ -116,21 +120,14 @@ describe('Dev2LinkedIn Extension Core', () => {
     deactivate();
   });
 
-  it('provides all 10 navigation items in the sidebar', () => {
+  it('provides the 3 core navigation items in the sidebar', () => {
     const provider = new Dev2LinkedInSidebarProvider();
     const items = provider.getChildren();
-    expect(items).toHaveLength(10);
+    expect(items).toHaveLength(3);
     expect(items.map((i) => i.label)).toEqual([
-      'Dashboard',
-      'Current Project',
       'Project Analysis',
-      'GitHub Studio',
-      'Media Studio',
-      'Post Studio',
-      'Approval Center',
-      'LinkedIn Settings',
-      'Publishing History',
-      'General Settings',
+      'Post & Publish',
+      'LinkedIn Account',
     ]);
   });
 

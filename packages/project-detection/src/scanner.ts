@@ -5,6 +5,7 @@ import type { ProjectManifest } from '@dev2linkedin/shared-types';
 import { DEFAULT_IGNORED_DIRS, isSafePath, isSymlink } from './security';
 import { detectGitMetadata } from './gitDetector';
 import { parseReadmeSummary } from './readmeParser';
+import { detectDevelopedBy, detectProjectMedia } from './mediaDetector';
 import type { ProjectDetector, ScanOptions } from './types';
 import { NodeProjectDetector } from './adapters/nodeAdapter';
 import { PythonProjectDetector } from './adapters/pythonAdapter';
@@ -80,9 +81,17 @@ export async function scanWorkspace(
       const isMonorepo = detections.some((d) => d.isMonorepo);
 
       const readmeSummary = await parseReadmeSummary(resolvedRoot, currentDir, filesInDir);
+      const developedBy = await detectDevelopedBy(currentDir) || await detectDevelopedBy(resolvedRoot);
+      const media = currentDir === resolvedRoot ? await detectProjectMedia(currentDir) : [];
       const localGit = currentDir === resolvedRoot ? rootGit : await detectGitMetadata(currentDir);
       const gitBranch = localGit.branch ?? rootGit.branch;
       const gitRemote = localGit.remote ?? rootGit.remote;
+
+      const projectName = primary.projectName ?? path.basename(currentDir);
+      const stackParts = [...frameworks, ...languages].filter(Boolean);
+      const stackText = stackParts.length > 0 ? ` using ${stackParts.join(', ')}` : '';
+      const summaryText = readmeSummary || primary.description || '';
+      const brainstorm = `${projectName} is a ${primary.projectType} project built${stackText}.${summaryText ? ` ${summaryText}` : ''}`;
 
       let confidence = Math.max(...detections.map((d) => d.confidenceBoost));
       if (readmeSummary) confidence = Math.min(100, confidence + 10);
@@ -92,13 +101,16 @@ export async function scanWorkspace(
       projects.push({
         projectId: makeProjectId(workspaceId, currentDir),
         workspaceId,
-        projectName: primary.projectName ?? path.basename(currentDir),
+        projectName,
         projectType: primary.projectType,
         languages,
         frameworks,
         dependencies,
         description: primary.description ?? '',
         readmeSummary,
+        developedBy,
+        brainstorm,
+        media,
         gitBranch,
         gitRemote,
         projectRootReference: relRoot,

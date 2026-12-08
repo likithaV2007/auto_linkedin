@@ -56,26 +56,19 @@ export function activate(context: vscode.ExtensionContext): void {
 
     register('dev2linkedin.openDashboard', () => {
       logger?.info('Opening Dev2LinkedIn Dashboard');
-      dashboardManager.open('dashboard');
+      dashboardManager.open('project-analysis');
     });
 
     register('dev2linkedin.analyseProject', async () => {
       const workspace = detectWorkspaceInfo();
       logger?.info('Project analysis requested', workspace);
       dashboardManager.open('project-analysis');
-      const report = await dashboardManager.runSecurityScan(true);
       const projects = await dashboardManager.refreshProjects();
-      if (report?.blocked) {
-        void vscode.window.showWarningMessage(
-          `Dev2LinkedIn: Security scan blocked external uploads (${report.blockReason ?? 'critical findings'}).`,
-        );
-      } else {
-        void vscode.window.showInformationMessage(
-          workspace.available
-            ? `Dev2LinkedIn: Detected ${projects.length} project(s) in "${workspace.name}".`
-            : 'Dev2LinkedIn: No active workspace folder detected.',
-        );
-      }
+      void vscode.window.showInformationMessage(
+        workspace.available
+          ? `Dev2LinkedIn: Analysed ${projects.length} project(s) in "${workspace.name}".`
+          : 'Dev2LinkedIn: No active workspace folder detected.',
+      );
     });
 
     register('dev2linkedin.markProjectComplete', () => {
@@ -105,18 +98,18 @@ export function activate(context: vscode.ExtensionContext): void {
       logger?.info('Post generation requested');
       dashboardManager.open('post-studio');
       void vscode.window.showInformationMessage(
-        'Dev2LinkedIn: Post Studio opened. AI post generation will be enabled once an AI provider is connected.',
+        'Dev2LinkedIn: Post & Publish opened.',
       );
     });
 
     register('dev2linkedin.openHistory', () => {
       logger?.info('Opening Publishing History');
-      dashboardManager.open('publishing-history');
+      dashboardManager.open('linkedin-settings');
     });
 
     register('dev2linkedin.openSettings', () => {
-      logger?.info('Opening General Settings');
-      dashboardManager.open('general-settings');
+      logger?.info('Opening LinkedIn Account Settings');
+      dashboardManager.open('linkedin-settings');
     });
 
     register('dev2linkedin.navigateToSection', (sectionId: unknown) => {

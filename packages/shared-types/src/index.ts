@@ -1,14 +1,7 @@
 export type NavSectionId =
-  | 'dashboard'
-  | 'current-project'
   | 'project-analysis'
-  | 'github-studio'
-  | 'media-studio'
   | 'post-studio'
-  | 'approval-center'
-  | 'linkedin-settings'
-  | 'publishing-history'
-  | 'general-settings';
+  | 'linkedin-settings';
 
 export interface NavSection {
   id: NavSectionId;
@@ -17,16 +10,9 @@ export interface NavSection {
 }
 
 export const NAV_SECTIONS: NavSection[] = [
-  { id: 'dashboard', label: 'Dashboard', description: 'Overview, status, and quick actions' },
-  { id: 'current-project', label: 'Current Project', description: 'Active workspace and detected project' },
-  { id: 'project-analysis', label: 'Project Analysis', description: 'Repository insights and milestones' },
-  { id: 'github-studio', label: 'GitHub Studio', description: 'Commits, PRs, and release highlights' },
-  { id: 'media-studio', label: 'Media Studio', description: 'Visuals, screenshots, and attachments' },
-  { id: 'post-studio', label: 'Post Studio', description: 'Draft and refine LinkedIn posts' },
-  { id: 'approval-center', label: 'Approval Center', description: 'Review and approve queued posts' },
-  { id: 'linkedin-settings', label: 'LinkedIn Settings', description: 'LinkedIn account and publishing rules' },
-  { id: 'publishing-history', label: 'Publishing History', description: 'Past posts and delivery logs' },
-  { id: 'general-settings', label: 'General Settings', description: 'Extension preferences and logging' },
+  { id: 'project-analysis', label: 'Project Analysis', description: 'Analyse project details, brainstorm, and media' },
+  { id: 'post-studio', label: 'Post & Publish', description: 'Review post, attach media, and publish to LinkedIn' },
+  { id: 'linkedin-settings', label: 'LinkedIn Account', description: 'Connect LinkedIn and view publishing history' },
 ];
 
 export type IntegrationStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
@@ -71,6 +57,16 @@ export interface DashboardStats {
   publishedPosts: number;
 }
 
+export interface ProjectMediaItem {
+  id: string;
+  name: string;
+  kind: 'logo' | 'image' | 'video';
+  source: 'detected' | 'uploaded';
+  filePath: string;
+  previewUri: string;
+  selected: boolean;
+}
+
 export interface ProjectManifest {
   projectId: string;
   workspaceId: string;
@@ -81,6 +77,9 @@ export interface ProjectManifest {
   dependencies: string[];
   description: string;
   readmeSummary: string;
+  developedBy?: string;
+  brainstorm?: string;
+  media?: ProjectMediaItem[];
   gitBranch: string | null;
   gitRemote: string | null;
   projectRootReference: string;
@@ -279,11 +278,27 @@ export interface ApprovalRecord {
   createdAt: string;
 }
 
+export type PublishingStatus =
+  | 'Draft'
+  | 'Review Pending'
+  | 'Approved'
+  | 'Uploading Media'
+  | 'Processing Media'
+  | 'Publishing'
+  | 'Published'
+  | 'Failed'
+  | 'Cancelled';
+
 export interface PublishingHistoryRecord {
   id: string;
   projectId: string;
+  projectName?: string;
+  accountIdentity?: string;
+  caption?: string;
+  selectedMedia?: string[];
   destination: 'github' | 'linkedin';
   status: 'success' | 'failed';
+  lifecycleStatus?: PublishingStatus;
   publicationId?: string;
   errorMessage?: string;
   timestamp: string;
@@ -317,7 +332,10 @@ export interface DashboardState {
   githubHistory: GitHubRepositoryRecord[];
   approvalRecords: ApprovalRecord[];
   publishingHistory: PublishingHistoryRecord[];
+  linkedinConnected: boolean;
   linkedinMemberName: string | null;
+  linkedinMemberUrn: string | null;
+  projectMedia: ProjectMediaItem[];
   integrations: IntegrationState[];
   recentActivity: ActivityItem[];
   pendingApprovals: ApprovalItem[];
@@ -331,6 +349,11 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:navigate'; section: NavSectionId }
   | { type: 'webview:refresh' }
   | { type: 'webview:selectProject'; projectId: string }
+  | { type: 'webview:updateProjectDetails'; projectId: string; developedBy: string; brainstorm: string }
+  | { type: 'webview:pickMedia'; kind: 'image' | 'video' }
+  | { type: 'webview:toggleMedia'; mediaId: string }
+  | { type: 'webview:reorderMedia'; mediaId: string; direction: 'up' | 'down' }
+  | { type: 'webview:removeMedia'; mediaId: string }
   | { type: 'webview:markComplete'; projectId?: string }
   | { type: 'webview:runSecurityScan' }
   | { type: 'webview:setCloudConsent'; granted: boolean }
@@ -338,6 +361,9 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:generatePost'; style: PostStyle; tone: 'professional' | 'storytelling' | 'technical' }
   | { type: 'webview:saveDraft'; draftId: string; fullText: string; hashtags: string[] }
   | { type: 'webview:requestPostApproval'; draftId: string }
+  | { type: 'webview:approveAndPublish'; draftId: string }
+  | { type: 'webview:signInWithLinkedIn' }
+  | { type: 'webview:disconnectLinkedIn' }
   | { type: 'webview:decideApproval'; approvalId: string; decision: 'approved' | 'rejected' }
   | { type: 'webview:runCommand'; command: 'analyseProject' | 'generatePost' | 'openSettings' };
 

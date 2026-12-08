@@ -1,6 +1,8 @@
 import * as crypto from 'node:crypto';
 import type { PublishingHistoryRecord } from '@dev2linkedin/shared-types';
 
+export const DEFAULT_LINKEDIN_API_VERSION = '202501';
+
 export interface PublishingApproval {
   approved: boolean;
   authorUrn: string;
@@ -22,7 +24,8 @@ export class LinkedInPublishError extends Error {
       | 'network_timeout'
       | 'duplicate_operation'
       | 'api_version_sunset'
-      | 'approval_required',
+      | 'approval_required'
+      | 'cancelled',
     message: string,
   ) {
     super(message);
@@ -56,6 +59,7 @@ export class PostPayloadBuilder {
     commentary: string;
     visibility: 'PUBLIC' | 'CONNECTIONS';
     mediaUrn?: string;
+    mediaUrns?: string[];
     mediaTitle?: string;
   }): Record<string, unknown> {
     if (!params.commentary || params.commentary.trim().length === 0) {
@@ -75,13 +79,23 @@ export class PostPayloadBuilder {
       isReshareDisabledByAuthor: false,
     };
 
-    if (params.mediaUrn) {
+    const multiUrns = params.mediaUrns?.filter(Boolean) ?? [];
+    if (multiUrns.length > 1) {
       base.content = {
-        media: {
-          id: params.mediaUrn,
-          ...(params.mediaTitle ? { title: params.mediaTitle } : {}),
+        multiImage: {
+          images: multiUrns.map((id) => ({ id })),
         },
       };
+    } else {
+      const singleUrn = params.mediaUrn ?? multiUrns[0];
+      if (singleUrn) {
+        base.content = {
+          media: {
+            id: singleUrn,
+            ...(params.mediaTitle ? { title: params.mediaTitle } : {}),
+          },
+        };
+      }
     }
 
     return base;
@@ -90,6 +104,7 @@ export class PostPayloadBuilder {
 
 export class IdempotencyManager {
   private readonly completed = new Map<string, string>();
+  private readonly pendingTimeout = new Set<string>();
 
   public hashContent(authorUrn: string, commentary: string, mediaUrns: string[]): string {
     return crypto
@@ -102,17 +117,32 @@ export class IdempotencyManager {
     if (this.completed.has(key)) {
       throw new LinkedInPublishError('duplicate_operation', 'This exact post has already been published.');
     }
+    if (this.pendingTimeout.has(key)) {
+      throw new LinkedInPublishError(
+        'network_timeout',
+        'Previous submission timed out. Reconcile your LinkedIn feed before retrying to avoid duplicate posts.',
+      );
+    }
+  }
+
+  public markPendingTimeout(key: string): void {
+    this.pendingTimeout.add(key);
+  }
+
+  public clearPendingTimeout(key: string): void {
+    this.pendingTimeout.delete(key);
   }
 
   public markCompleted(key: string, postId: string): void {
+    this.pendingTimeout.delete(key);
     this.completed.set(key, postId);
   }
 }
 
 export class PublishingStateManager {
-  private state: 'idle' | 'uploading-media' | 'publishing' | 'published' | 'failed' = 'idle';
+  private state: 'idle' | 'uploading-media' | 'processing-media' | 'publishing' | 'published' | 'failed' | 'cancelled' = 'idle';
 
-  public setState(next: 'idle' | 'uploading-media' | 'publishing' | 'published' | 'failed'): void {
+  public setState(next: 'idle' | 'uploading-media' | 'processing-media' | 'publishing' | 'published' | 'failed' | 'cancelled'): void {
     this.state = next;
   }
 
@@ -129,6 +159,9 @@ export class RetryManager {
         return await fn();
       } catch (err) {
         lastErr = err;
+        if (err instanceof LinkedInPublishError && err.code === 'cancelled') {
+          throw err;
+        }
         if (i === maxRetries) throw err;
       }
     }
@@ -152,7 +185,7 @@ export class ImageUploadInitializer {
   private readonly mapper = new LinkedInResponseMapper();
 
   constructor(
-    private readonly apiVersion = '202501',
+    private readonly apiVersion = DEFAULT_LINKEDIN_API_VERSION,
     private readonly fetcher: typeof fetch = fetch,
   ) {}
 
@@ -200,7 +233,7 @@ export class MediaProcessingStatusChecker {
   private readonly mapper = new LinkedInResponseMapper();
 
   constructor(
-    private readonly apiVersion = '202501',
+    private readonly apiVersion = DEFAULT_LINKEDIN_API_VERSION,
     private readonly fetcher: typeof fetch = fetch,
   ) {}
 
@@ -226,7 +259,7 @@ export class LinkedInImagesService {
   private readonly uploader: ImageBinaryUploader;
   private readonly checker: MediaProcessingStatusChecker;
 
-  constructor(apiVersion = '202501', fetcher: typeof fetch = fetch) {
+  constructor(apiVersion = DEFAULT_LINKEDIN_API_VERSION, fetcher: typeof fetch = fetch) {
     this.initializer = new ImageUploadInitializer(apiVersion, fetcher);
     this.uploader = new ImageBinaryUploader(fetcher);
     this.checker = new MediaProcessingStatusChecker(apiVersion, fetcher);
@@ -236,15 +269,235 @@ export class LinkedInImagesService {
     accessToken: string;
     ownerUrn: string;
     bytes: Uint8Array;
+    contentType?: string;
     approved: boolean;
   }): Promise<string> {
     if (!params.approved) {
       throw new LinkedInPublishError('approval_required', 'Explicit approval is required for LinkedIn image upload.');
     }
     const { uploadUrl, imageUrn } = await this.initializer.initialize(params.accessToken, params.ownerUrn);
-    await this.uploader.upload(uploadUrl, params.bytes);
+    await this.uploader.upload(uploadUrl, params.bytes, params.contentType ?? 'image/png');
     await this.checker.verifyReady(params.accessToken, imageUrn);
     return imageUrn;
+  }
+}
+
+export interface VideoUploadInstruction {
+  uploadUrl: string;
+  firstByte: number;
+  lastByte: number;
+}
+
+export class LinkedInVideosService {
+  private readonly mapper = new LinkedInResponseMapper();
+  private readonly retry = new RetryManager();
+
+  constructor(
+    private readonly apiVersion = DEFAULT_LINKEDIN_API_VERSION,
+    private readonly fetcher: typeof fetch = fetch,
+    private readonly pollOptions: {
+      initialIntervalMs?: number;
+      maxIntervalMs?: number;
+      maxTimeoutMs?: number;
+      sleep?: (ms: number) => Promise<void>;
+    } = {},
+  ) {}
+
+  public async uploadApprovedVideo(params: {
+    accessToken: string;
+    ownerUrn: string;
+    bytes: Uint8Array;
+    approved: boolean;
+    onProgress?: (percent: number, stage?: 'uploading' | 'processing' | 'available') => void;
+    signal?: AbortSignal;
+  }): Promise<string> {
+    if (!params.approved) {
+      throw new LinkedInPublishError('approval_required', 'Explicit approval is required for LinkedIn video upload.');
+    }
+    if (params.bytes.byteLength === 0) {
+      throw new LinkedInPublishError('invalid_media', 'Video payload is empty.');
+    }
+    if (params.signal?.aborted) {
+      throw new LinkedInPublishError('cancelled', 'Video upload cancelled by user.');
+    }
+
+    const initRes = await this.fetcher('https://api.linkedin.com/rest/videos?action=initializeUpload', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'Content-Type': 'application/json',
+        'LinkedIn-Version': this.apiVersion,
+        'X-Restli-Protocol-Version': '2.0.0',
+      },
+      body: JSON.stringify({
+        initializeUploadRequest: {
+          owner: params.ownerUrn,
+          fileSizeBytes: params.bytes.byteLength,
+          uploadCaptions: false,
+          uploadThumbnail: false,
+        },
+      }),
+      signal: params.signal,
+    });
+
+    if (!initRes.ok) {
+      throw this.mapper.mapHttpError(initRes.status, 'Video upload initialization failed');
+    }
+
+    const initData = (await initRes.json()) as {
+      value?: {
+        video?: string;
+        uploadToken?: string;
+        uploadInstructions?: VideoUploadInstruction[];
+      };
+    };
+
+    const videoUrn = initData.value?.video;
+    const uploadToken = initData.value?.uploadToken ?? '';
+    const instructions = initData.value?.uploadInstructions ?? [];
+
+    if (!videoUrn || instructions.length === 0) {
+      throw new LinkedInPublishError('upload_failed', 'LinkedIn video initializeUpload response missing video URN or uploadInstructions.');
+    }
+
+    const uploadedPartIds: string[] = [];
+    for (let i = 0; i < instructions.length; i++) {
+      if (params.signal?.aborted) {
+        throw new LinkedInPublishError('cancelled', 'Video upload cancelled by user.');
+      }
+      const inst = instructions[i];
+      const chunk = params.bytes.subarray(inst.firstByte, inst.lastByte + 1);
+      const etag = await this.retry.retryIdempotent(async () => {
+        const putRes = await this.fetcher(inst.uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: Buffer.from(chunk),
+          signal: params.signal,
+        });
+        if (!putRes.ok) {
+          throw new LinkedInPublishError('upload_failed', `Video chunk upload failed (HTTP ${putRes.status}).`);
+        }
+        return putRes.headers.get('etag') ?? `"part-${i + 1}"`;
+      });
+      uploadedPartIds.push(etag);
+      params.onProgress?.(Math.round(((i + 1) / instructions.length) * 100), 'uploading');
+    }
+
+    const finRes = await this.fetcher('https://api.linkedin.com/rest/videos?action=finalizeUpload', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'Content-Type': 'application/json',
+        'LinkedIn-Version': this.apiVersion,
+        'X-Restli-Protocol-Version': '2.0.0',
+      },
+      body: JSON.stringify({
+        finalizeUploadRequest: {
+          video: videoUrn,
+          uploadToken,
+          uploadedPartIds,
+        },
+      }),
+      signal: params.signal,
+    });
+
+    if (!finRes.ok) {
+      throw this.mapper.mapHttpError(finRes.status, 'Video upload finalization failed');
+    }
+
+    await this.waitUntilAvailable(params.accessToken, videoUrn, params.onProgress, params.signal);
+    return videoUrn;
+  }
+
+  private async waitUntilAvailable(
+    accessToken: string,
+    videoUrn: string,
+    onProgress?: (percent: number, stage?: 'uploading' | 'processing' | 'available') => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const initialMs = this.pollOptions.initialIntervalMs ?? 2000;
+    const maxIntervalMs = this.pollOptions.maxIntervalMs ?? 10000;
+    const maxTimeoutMs = this.pollOptions.maxTimeoutMs ?? 120_000;
+    const sleep =
+      this.pollOptions.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+    const startMs = Date.now();
+    let delayMs = initialMs;
+
+    while (true) {
+      if (signal?.aborted) {
+        throw new LinkedInPublishError('cancelled', 'Video processing cancelled by user.');
+      }
+
+      const statusRes = await this.fetcher(
+        `https://api.linkedin.com/rest/videos/${encodeURIComponent(videoUrn)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'LinkedIn-Version': this.apiVersion,
+            'X-Restli-Protocol-Version': '2.0.0',
+          },
+          signal,
+        },
+      );
+
+      if (statusRes.status === 429) {
+        const retryAfterSec = Number(statusRes.headers.get('retry-after') ?? '0');
+        const waitMs = retryAfterSec > 0 ? retryAfterSec * 1000 : delayMs;
+        if (Date.now() - startMs + waitMs > maxTimeoutMs) {
+          throw new LinkedInPublishError('rate_limit', 'Rate limited while waiting for video processing.');
+        }
+        await sleep(waitMs);
+        continue;
+      }
+
+      if (statusRes.status >= 500) {
+        if (Date.now() - startMs + delayMs > maxTimeoutMs) {
+          throw this.mapper.mapHttpError(statusRes.status, 'Video status check failed');
+        }
+        await sleep(delayMs);
+        delayMs = Math.min(maxIntervalMs, delayMs * 2);
+        continue;
+      }
+
+      if (!statusRes.ok) {
+        throw this.mapper.mapHttpError(statusRes.status, 'Video status check failed');
+      }
+
+      const statusData = (await statusRes.json()) as {
+        status?: string;
+        processingFailureReason?: string;
+      };
+
+      if (statusData.status === 'AVAILABLE') {
+        onProgress?.(100, 'available');
+        return;
+      }
+
+      if (statusData.status === 'PROCESSING_FAILED') {
+        const reason = statusData.processingFailureReason
+          ? ` (${statusData.processingFailureReason})`
+          : '';
+        throw new LinkedInPublishError('upload_failed', `LinkedIn failed to process the uploaded video${reason}.`);
+      }
+
+      if (statusData.status !== 'PROCESSING' && statusData.status !== 'WAITING_UPLOAD') {
+        throw new LinkedInPublishError(
+          'media_processing_delay',
+          `Unexpected video status "${statusData.status ?? 'UNKNOWN'}".`,
+        );
+      }
+
+      onProgress?.(50, 'processing');
+      if (Date.now() - startMs + delayMs > maxTimeoutMs) {
+        throw new LinkedInPublishError(
+          'media_processing_delay',
+          'Timed out waiting for LinkedIn video processing to become AVAILABLE.',
+        );
+      }
+      await sleep(delayMs);
+      delayMs = Math.min(maxIntervalMs, delayMs * 2);
+    }
   }
 }
 
@@ -253,7 +506,7 @@ export class LinkedInPostsService {
   private readonly payloadBuilder = new PostPayloadBuilder();
 
   constructor(
-    private readonly apiVersion = '202501',
+    private readonly apiVersion = DEFAULT_LINKEDIN_API_VERSION,
     private readonly fetcher: typeof fetch = fetch,
     private readonly idempotency = new IdempotencyManager(),
     private readonly stateMgr = new PublishingStateManager(),
@@ -267,9 +520,15 @@ export class LinkedInPostsService {
     commentary: string;
     visibility: 'PUBLIC' | 'CONNECTIONS';
     mediaUrn?: string;
+    mediaUrns?: string[];
+    mediaTitle?: string;
     approval: PublishingApproval;
   }): Promise<{ postId: string }> {
-    const mediaUrns = params.mediaUrn ? [params.mediaUrn] : [];
+    const mediaUrns = params.mediaUrns && params.mediaUrns.length > 0
+      ? params.mediaUrns
+      : params.mediaUrn
+        ? [params.mediaUrn]
+        : [];
     const contentHash = this.idempotency.hashContent(params.authorUrn, params.commentary, mediaUrns);
 
     if (
@@ -292,6 +551,8 @@ export class LinkedInPostsService {
       commentary: params.commentary,
       visibility: params.visibility,
       mediaUrn: params.mediaUrn,
+      mediaUrns: params.mediaUrns,
+      mediaTitle: params.mediaTitle,
     });
 
     try {
@@ -310,7 +571,14 @@ export class LinkedInPostsService {
         throw this.mapper.mapHttpError(res.status, 'LinkedIn post publication failed');
       }
 
-      const postId = res.headers.get('x-restli-id') ?? `urn:li:share:${crypto.randomUUID()}`;
+      const postId = res.headers.get('x-restli-id') ?? res.headers.get('location');
+      if (!postId || postId.trim().length === 0) {
+        throw new LinkedInPublishError(
+          'upload_failed',
+          'LinkedIn did not return a confirmed post identifier (x-restli-id).',
+        );
+      }
+
       this.idempotency.markCompleted(contentHash, postId);
       this.stateMgr.setState('published');
       this.history.add({
@@ -323,6 +591,27 @@ export class LinkedInPostsService {
       });
       return { postId };
     } catch (err) {
+      const isTimeout =
+        err instanceof Error &&
+        (err.name === 'AbortError' || /timeout|ETIMEDOUT|ECONNRESET/i.test(err.message));
+      if (isTimeout) {
+        this.idempotency.markPendingTimeout(contentHash);
+        const timeoutErr = new LinkedInPublishError(
+          'network_timeout',
+          'LinkedIn request timed out after submission. Check your LinkedIn feed before retrying.',
+        );
+        this.stateMgr.setState('failed');
+        this.history.add({
+          id: crypto.randomUUID(),
+          projectId: params.projectId,
+          destination: 'linkedin',
+          status: 'failed',
+          errorMessage: timeoutErr.message,
+          timestamp: new Date().toISOString(),
+        });
+        throw timeoutErr;
+      }
+
       this.stateMgr.setState('failed');
       this.history.add({
         id: crypto.randomUUID(),

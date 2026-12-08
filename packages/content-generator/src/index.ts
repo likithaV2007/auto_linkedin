@@ -239,4 +239,56 @@ export class DraftManager {
   public get(draftId: string): LinkedInPostDraft | undefined {
     return this.drafts.get(draftId);
   }
+
+  public delete(draftId: string): boolean {
+    return this.drafts.delete(draftId);
+  }
+
+  public exportSnapshot(maxDrafts = 50): { schemaVersion: number; drafts: LinkedInPostDraft[] } {
+    return {
+      schemaVersion: 1,
+      drafts: this.list().slice(0, maxDrafts),
+    };
+  }
+
+  public restoreSnapshot(raw: unknown): number {
+    this.drafts.clear();
+    if (!raw || typeof raw !== 'object') return 0;
+
+    const candidateList = Array.isArray(raw)
+      ? raw
+      : Array.isArray((raw as { drafts?: unknown }).drafts)
+        ? (raw as { drafts: unknown[] }).drafts
+        : [];
+
+    let restored = 0;
+    for (const item of candidateList) {
+      if (!item || typeof item !== 'object') continue;
+      const d = item as Partial<LinkedInPostDraft>;
+      if (
+        typeof d.draftId !== 'string' ||
+        typeof d.projectId !== 'string' ||
+        typeof d.fullText !== 'string'
+      ) {
+        continue;
+      }
+      const normalized: LinkedInPostDraft = {
+        draftId: d.draftId,
+        projectId: d.projectId,
+        style: d.style ?? 'professional-announcement',
+        hook: typeof d.hook === 'string' ? d.hook : '',
+        body: typeof d.body === 'string' ? d.body : '',
+        hashtags: Array.isArray(d.hashtags) ? d.hashtags.filter((h): h is string => typeof h === 'string') : [],
+        githubUrl: typeof d.githubUrl === 'string' ? d.githubUrl : null,
+        fullText: d.fullText,
+        characterCount: typeof d.characterCount === 'number' ? d.characterCount : d.fullText.length,
+        status: d.status === 'pending-approval' ? 'pending-approval' : 'draft',
+        versions: Array.isArray(d.versions) ? d.versions : [],
+        updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : new Date().toISOString(),
+      };
+      this.drafts.set(normalized.draftId, normalized);
+      restored++;
+    }
+    return restored;
+  }
 }

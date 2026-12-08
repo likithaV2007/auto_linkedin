@@ -19,6 +19,8 @@ export const DEFAULT_IGNORED_DIRS = new Set<string>([
   '.dart_tool',
   '.gradle',
   'coverage',
+  '.cache',
+  '.turbo',
 ]);
 
 const SENSITIVE_FILE_RE = /^(\.env(\..+)?|id_rsa.*|.*\.(pem|key|p12|pfx)|secrets?\..*|credentials?\..*)$/i;

@@ -1,4 +1,4 @@
-import { NAV_SECTIONS, type NavSectionId, type WebviewToExtensionMessage } from '@dev2linkedin/shared-types';
+import { NAV_SECTIONS, type NavSectionId, type PostStyle, type WebviewToExtensionMessage } from '@dev2linkedin/shared-types';
 
 const VALID_NAV_SECTIONS = new Set<string>(NAV_SECTIONS.map((s) => s.id));
 const VALID_COMMANDS = new Set<string>(['analyseProject', 'generatePost', 'openSettings']);
@@ -87,8 +87,8 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
         ok: true,
         value: {
           type: 'webview:generatePost',
-          style: record.style as any,
-          tone: record.tone as any,
+          style: record.style as PostStyle,
+          tone: record.tone as 'professional' | 'storytelling' | 'technical',
         },
       };
     }
@@ -118,6 +118,77 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
       }
       return { ok: true, value: { type: 'webview:requestPostApproval', draftId: record.draftId } };
     }
+
+    case 'webview:updateProjectDetails': {
+      if (
+        typeof record.projectId !== 'string' ||
+        typeof record.developedBy !== 'string' ||
+        typeof record.brainstorm !== 'string'
+      ) {
+        return { ok: false, error: 'Invalid payload for webview:updateProjectDetails.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'webview:updateProjectDetails',
+          projectId: record.projectId,
+          developedBy: record.developedBy,
+          brainstorm: record.brainstorm,
+        },
+      };
+    }
+
+    case 'webview:pickMedia': {
+      if (record.kind !== 'image' && record.kind !== 'video') {
+        return { ok: false, error: 'Invalid kind for webview:pickMedia.' };
+      }
+      return { ok: true, value: { type: 'webview:pickMedia', kind: record.kind } };
+    }
+
+    case 'webview:toggleMedia': {
+      if (typeof record.mediaId !== 'string' || record.mediaId.trim().length === 0) {
+        return { ok: false, error: 'Invalid mediaId for webview:toggleMedia.' };
+      }
+      return { ok: true, value: { type: 'webview:toggleMedia', mediaId: record.mediaId } };
+    }
+
+    case 'webview:removeMedia': {
+      if (typeof record.mediaId !== 'string' || record.mediaId.trim().length === 0) {
+        return { ok: false, error: 'Invalid mediaId for webview:removeMedia.' };
+      }
+      return { ok: true, value: { type: 'webview:removeMedia', mediaId: record.mediaId } };
+    }
+
+    case 'webview:reorderMedia': {
+      if (
+        typeof record.mediaId !== 'string' ||
+        record.mediaId.trim().length === 0 ||
+        (record.direction !== 'up' && record.direction !== 'down')
+      ) {
+        return { ok: false, error: 'Invalid payload for webview:reorderMedia.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'webview:reorderMedia',
+          mediaId: record.mediaId,
+          direction: record.direction,
+        },
+      };
+    }
+
+    case 'webview:approveAndPublish': {
+      if (typeof record.draftId !== 'string' || record.draftId.trim().length === 0) {
+        return { ok: false, error: 'Invalid draftId for webview:approveAndPublish.' };
+      }
+      return { ok: true, value: { type: 'webview:approveAndPublish', draftId: record.draftId } };
+    }
+
+    case 'webview:signInWithLinkedIn':
+      return { ok: true, value: { type: 'webview:signInWithLinkedIn' } };
+
+    case 'webview:disconnectLinkedIn':
+      return { ok: true, value: { type: 'webview:disconnectLinkedIn' } };
 
     case 'webview:decideApproval': {
       if (
