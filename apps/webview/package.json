@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/main.tsx --bundle --outfile=dist/index.js --format=iife --platform=browser --target=es2022 --sourcemap && tailwindcss -i src/index.css -o dist/index.css --minify",
+    "build": "esbuild src/main.tsx --bundle --outfile=dist/index.js --format=iife --platform=browser --target=es2022 --define:process.env.NODE_ENV='\"production\"' --minify --sourcemap && tailwindcss -i src/index.css -o dist/index.css --minify",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

@@ -79,8 +79,6 @@ export class DashboardPanelManager implements vscode.Disposable {
       },
     );
 
-    this.panel.webview.html = this.getHtmlForWebview(this.panel.webview, webviewDistUri);
-
     this.panel.onDidDispose(
       () => {
         this.panel = undefined;
@@ -97,6 +95,8 @@ export class DashboardPanelManager implements vscode.Disposable {
       null,
       this.disposables,
     );
+
+    this.panel.webview.html = this.getHtmlForWebview(this.panel.webview, webviewDistUri);
   }
 
   public async refreshProjects(): Promise<ProjectManifest[]> {
@@ -184,6 +184,9 @@ export class DashboardPanelManager implements vscode.Disposable {
     const msg = result.value;
     switch (msg.type) {
       case 'webview:ready':
+        this.postState();
+        void this.refreshProjects();
+        break;
       case 'webview:refresh':
         void this.refreshProjects();
         break;
