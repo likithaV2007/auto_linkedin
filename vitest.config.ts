@@ -14,6 +14,12 @@ export default defineConfig({
       '@dev2linkedin/project-detection': path.resolve(__dirname, 'packages/project-detection/src/index.ts'),
       '@dev2linkedin/completion-engine': path.resolve(__dirname, 'packages/completion-engine/src/index.ts'),
       '@dev2linkedin/security-scanner': path.resolve(__dirname, 'packages/security-scanner/src/index.ts'),
+      '@dev2linkedin/ai-analysis': path.resolve(__dirname, 'packages/ai-analysis/src/index.ts'),
+      '@dev2linkedin/content-generator': path.resolve(__dirname, 'packages/content-generator/src/index.ts'),
+      '@dev2linkedin/github-integration': path.resolve(__dirname, 'packages/github-integration/src/index.ts'),
+      '@dev2linkedin/linkedin-auth': path.resolve(__dirname, 'packages/linkedin-auth/src/index.ts'),
+      '@dev2linkedin/linkedin-publishing': path.resolve(__dirname, 'packages/linkedin-publishing/src/index.ts'),
+      '@dev2linkedin/approval-orchestrator': path.resolve(__dirname, 'packages/approval-orchestrator/src/index.ts'),
     },
   },
 });

@@ -119,6 +119,23 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
       return { ok: true, value: { type: 'webview:requestPostApproval', draftId: record.draftId } };
     }
 
+    case 'webview:decideApproval': {
+      if (
+        typeof record.approvalId !== 'string' ||
+        (record.decision !== 'approved' && record.decision !== 'rejected')
+      ) {
+        return { ok: false, error: 'Invalid payload for webview:decideApproval.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'webview:decideApproval',
+          approvalId: record.approvalId,
+          decision: record.decision,
+        },
+      };
+    }
+
     case 'webview:runCommand': {
       if (typeof record.command !== 'string' || !VALID_COMMANDS.has(record.command)) {
         return { ok: false, error: `Invalid command: ${String(record.command)}` };

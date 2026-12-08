@@ -4,6 +4,7 @@ import {
   type DashboardState,
   type ExtensionToWebviewMessage,
   type NavSectionId,
+  type PostStyle,
 } from '@dev2linkedin/shared-types';
 import { getVsCodeApi } from './vscode';
 
@@ -13,6 +14,8 @@ export function App(): React.ReactElement {
   const [state, setState] = useState<DashboardState | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [postStyle, setPostStyle] = useState<PostStyle>('professional-announcement');
+  const [draftText, setDraftText] = useState<string>('');
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent<ExtensionToWebviewMessage>) => {
@@ -23,6 +26,9 @@ export function App(): React.ReactElement {
 
       if (msg.type === 'extension:state') {
         setState(msg.payload);
+        if (msg.payload.postDrafts.length > 0 && !draftText) {
+          setDraftText(msg.payload.postDrafts[0].fullText);
+        }
         setIsLoading(false);
         setError(null);
       } else if (msg.type === 'extension:loading') {
@@ -286,16 +292,56 @@ export function App(): React.ReactElement {
           </section>
 
           <section className="rounded-lg border border-border bg-panel p-4 space-y-3">
-            <h3 className="text-sm font-semibold">Pending Approvals</h3>
-            {state.pendingApprovals.length === 0 ? (
+            <h3 className="text-sm font-semibold">Approval Center</h3>
+            {state.approvalRecords.length === 0 ? (
               <p className="text-xs text-muted">
-                No posts awaiting approval. Generated drafts will appear here before publishing.
+                No actions awaiting approval. External GitHub and LinkedIn actions require explicit review here.
               </p>
             ) : (
               <ul className="space-y-2">
-                {state.pendingApprovals.map((item) => (
-                  <li key={item.id} className="text-xs">
-                    {item.title}
+                {state.approvalRecords.map((rec) => (
+                  <li
+                    key={rec.approvalId}
+                    className="rounded border border-border/60 bg-surface/60 p-2.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div>
+                      <p className="font-medium">
+                        {rec.actionType} → {rec.destination}
+                      </p>
+                      <p className="text-[11px] text-muted">
+                        Status: {rec.status} • Hash: {rec.payloadHash.slice(0, 10)}…
+                      </p>
+                    </div>
+                    {rec.status === 'pending' && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            vscode.postMessage({
+                              type: 'webview:decideApproval',
+                              approvalId: rec.approvalId,
+                              decision: 'approved',
+                            })
+                          }
+                          className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px]"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            vscode.postMessage({
+                              type: 'webview:decideApproval',
+                              approvalId: rec.approvalId,
+                              decision: 'rejected',
+                            })
+                          }
+                          className="px-2 py-1 rounded bg-red-600/80 hover:bg-red-500 text-white text-[11px]"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -404,6 +450,96 @@ export function App(): React.ReactElement {
               )}
             </div>
           </div>
+        </section>
+
+        <section className="rounded-lg border border-border bg-panel p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold">Post Studio (Draft Only)</h3>
+              <p className="text-[11px] text-muted">
+                Generate, edit, and preview LinkedIn drafts. No external publishing in this stage.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                aria-label="Select post style"
+                value={postStyle}
+                onChange={(e) => setPostStyle(e.target.value as PostStyle)}
+                className="rounded border border-border bg-surface px-2 py-1 text-xs text-fg"
+              >
+                <option value="professional-announcement">Professional Announcement</option>
+                <option value="technical-showcase">Technical Showcase</option>
+                <option value="development-journey">Development Journey</option>
+                <option value="new-project-launch">New Project Launch</option>
+                <option value="portfolio-showcase">Portfolio Showcase</option>
+                <option value="learning-achievement">Learning &amp; Achievement</option>
+              </select>
+              <button
+                type="button"
+                disabled={!selectedProject}
+                onClick={() =>
+                  vscode.postMessage({
+                    type: 'webview:generatePost',
+                    style: postStyle,
+                    tone: 'professional',
+                  })
+                }
+                className="px-3 py-1.5 rounded bg-accent hover:bg-accentHover disabled:opacity-50 text-white text-xs font-medium"
+              >
+                Generate Draft
+              </button>
+            </div>
+          </div>
+
+          {state.postDrafts.length > 0 ? (
+            <div className="space-y-3 text-xs">
+              <textarea
+                aria-label="Post draft editor"
+                rows={6}
+                value={draftText || state.postDrafts[0].fullText}
+                onChange={(e) => setDraftText(e.target.value)}
+                className="w-full rounded border border-border bg-surface p-3 font-sans text-xs text-fg"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-muted">
+                  {(draftText || state.postDrafts[0].fullText).length} / 3000 characters • Status:{' '}
+                  <strong className="text-fg">{state.postDrafts[0].status}</strong>
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      vscode.postMessage({
+                        type: 'webview:saveDraft',
+                        draftId: state.postDrafts[0].draftId,
+                        fullText: draftText || state.postDrafts[0].fullText,
+                        hashtags: state.postDrafts[0].hashtags,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded border border-border bg-surface hover:bg-white/5 text-xs"
+                  >
+                    Save Draft
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      vscode.postMessage({
+                        type: 'webview:requestPostApproval',
+                        draftId: state.postDrafts[0].draftId,
+                      })
+                    }
+                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium"
+                  >
+                    Request Approval
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-muted">
+              Select a detected project and click &quot;Generate Draft&quot; to create an editable LinkedIn post.
+            </p>
+          )}
         </section>
       </main>
     </div>

@@ -38,12 +38,24 @@ importers:
 
   apps/extension:
     dependencies:
+      '@dev2linkedin/ai-analysis':
+        specifier: workspace:*
+        version: link:../../packages/ai-analysis
+      '@dev2linkedin/approval-orchestrator':
+        specifier: workspace:*
+        version: link:../../packages/approval-orchestrator
       '@dev2linkedin/completion-engine':
         specifier: workspace:*
         version: link:../../packages/completion-engine
       '@dev2linkedin/configuration':
         specifier: workspace:*
         version: link:../../packages/configuration
+      '@dev2linkedin/content-generator':
+        specifier: workspace:*
+        version: link:../../packages/content-generator
+      '@dev2linkedin/github-integration':
+        specifier: workspace:*
+        version: link:../../packages/github-integration
       '@dev2linkedin/project-detection':
         specifier: workspace:*
         version: link:../../packages/project-detection
@@ -98,6 +110,29 @@ importers:
         specifier: ^5.7.3
         version: 5.9.3
 
+  packages/ai-analysis:
+    dependencies:
+      '@dev2linkedin/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  packages/approval-orchestrator:
+    dependencies:
+      '@dev2linkedin/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
   packages/completion-engine:
     dependencies:
       '@dev2linkedin/shared-types':
@@ -109,6 +144,46 @@ importers:
         version: 5.9.3
 
   packages/configuration:
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  packages/content-generator:
+    dependencies:
+      '@dev2linkedin/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  packages/github-integration:
+    dependencies:
+      '@dev2linkedin/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  packages/linkedin-auth:
+    dependencies:
+      '@dev2linkedin/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
+    devDependencies:
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+
+  packages/linkedin-publishing:
+    dependencies:
+      '@dev2linkedin/shared-types':
+        specifier: workspace:*
+        version: link:../shared-types
     devDependencies:
       typescript:
         specifier: ^5.7.3
@@ -2502,6 +2577,9 @@ packages:
     resolution: {integrity: sha512-rVksvsnNCdJ/ohGc6xgPwyN8eheCxsiLM8mxuE/t/mOVqJewPuO1miLpTHQiRgTKCLexL4MeAFVagts7HmNZ2Q==}
     engines: {node: '>=10'}
 
+  zod@3.25.76:
+    resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
+
 snapshots:
 
   '@alloc/quick-lru@5.3.0': {}
@@ -4873,3 +4951,5 @@ snapshots:
       buffer-crc32: 0.2.13
 
   yocto-queue@0.1.0: {}
+
+  zod@3.25.76: {}

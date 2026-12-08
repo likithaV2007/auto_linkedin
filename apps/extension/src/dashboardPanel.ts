@@ -20,6 +20,11 @@ import {
 } from '@dev2linkedin/security-scanner';
 import { DraftManager, PostGenerationService } from '@dev2linkedin/content-generator';
 import { RepositoryHistory } from '@dev2linkedin/github-integration';
+import {
+  ApprovalRepository,
+  ApprovalService,
+  HistoryManager,
+} from '@dev2linkedin/approval-orchestrator';
 import type { CompletionEngine } from '@dev2linkedin/completion-engine';
 import { detectWorkspaceInfo } from './workspace';
 import type { ExtensionLogger } from './logger';
@@ -37,6 +42,9 @@ export class DashboardPanelManager implements vscode.Disposable {
   private readonly postGen = new PostGenerationService();
   private readonly draftManager = new DraftManager();
   private readonly repoHistory = new RepositoryHistory();
+  private readonly approvalRepo = new ApprovalRepository();
+  private readonly approvalService = new ApprovalService(this.approvalRepo);
+  private readonly publishingHistory = new HistoryManager();
   private readonly securityScanner = new SecurityScanner();
   private readonly securityCache = new SecurityScanCache();
   private readonly disposables: vscode.Disposable[] = [];
@@ -227,8 +235,26 @@ export class DashboardPanelManager implements vscode.Disposable {
         this.draftManager.updateContent(msg.draftId, msg.fullText, msg.hashtags);
         this.postState();
         break;
-      case 'webview:requestPostApproval':
-        this.draftManager.requestApproval(msg.draftId);
+      case 'webview:requestPostApproval': {
+        const updated = this.draftManager.requestApproval(msg.draftId);
+        if (updated) {
+          this.approvalService.createRequest({
+            userId: 'local-user',
+            projectId: updated.projectId,
+            actionType: 'linkedin-text-publish',
+            destination: 'linkedin:main-feed',
+            payload: { fullText: updated.fullText, hashtags: updated.hashtags },
+          });
+        }
+        this.postState();
+        break;
+      }
+      case 'webview:decideApproval':
+        try {
+          this.approvalService.decide(msg.approvalId, 'local-user', msg.decision);
+        } catch (err) {
+          this.logger.warn('Approval decision failed', err);
+        }
         this.postState();
         break;
       case 'webview:runCommand':
@@ -275,6 +301,9 @@ export class DashboardPanelManager implements vscode.Disposable {
       aiAnalysis: this.aiAnalysis,
       postDrafts: drafts,
       githubHistory: this.repoHistory.list(),
+      approvalRecords: this.approvalService.list(),
+      publishingHistory: this.publishingHistory.list(),
+      linkedinMemberName: null,
       integrations: [
         {
           id: 'linkedin',

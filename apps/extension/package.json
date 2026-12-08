@@ -111,6 +111,7 @@
   },
   "dependencies": {
     "@dev2linkedin/ai-analysis": "workspace:*",
+    "@dev2linkedin/approval-orchestrator": "workspace:*",
     "@dev2linkedin/completion-engine": "workspace:*",
     "@dev2linkedin/configuration": "workspace:*",
     "@dev2linkedin/content-generator": "workspace:*",

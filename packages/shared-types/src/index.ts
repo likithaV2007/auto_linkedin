@@ -259,6 +259,36 @@ export interface LinkedInPostDraft {
 
 export type GitHubVisibility = 'public' | 'private';
 
+export type ApprovalActionType =
+  | 'cloud-ai-analysis'
+  | 'github-repo-create'
+  | 'github-source-push'
+  | 'linkedin-image-upload'
+  | 'linkedin-text-publish';
+
+export interface ApprovalRecord {
+  approvalId: string;
+  userId: string;
+  projectId: string;
+  actionType: ApprovalActionType;
+  destination: string;
+  payloadHash: string;
+  expiresAt: string;
+  used: boolean;
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'used';
+  createdAt: string;
+}
+
+export interface PublishingHistoryRecord {
+  id: string;
+  projectId: string;
+  destination: 'github' | 'linkedin';
+  status: 'success' | 'failed';
+  publicationId?: string;
+  errorMessage?: string;
+  timestamp: string;
+}
+
 export interface GitHubRepositoryRecord {
   name: string;
   owner: string;
@@ -285,6 +315,9 @@ export interface DashboardState {
   aiAnalysis: ProjectAnalysisResult | null;
   postDrafts: LinkedInPostDraft[];
   githubHistory: GitHubRepositoryRecord[];
+  approvalRecords: ApprovalRecord[];
+  publishingHistory: PublishingHistoryRecord[];
+  linkedinMemberName: string | null;
   integrations: IntegrationState[];
   recentActivity: ActivityItem[];
   pendingApprovals: ApprovalItem[];
@@ -305,6 +338,7 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:generatePost'; style: PostStyle; tone: 'professional' | 'storytelling' | 'technical' }
   | { type: 'webview:saveDraft'; draftId: string; fullText: string; hashtags: string[] }
   | { type: 'webview:requestPostApproval'; draftId: string }
+  | { type: 'webview:decideApproval'; approvalId: string; decision: 'approved' | 'rejected' }
   | { type: 'webview:runCommand'; command: 'analyseProject' | 'generatePost' | 'openSettings' };
 
 export type ExtensionToWebviewMessage =
