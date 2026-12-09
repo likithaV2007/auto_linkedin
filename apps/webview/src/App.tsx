@@ -184,7 +184,26 @@ export function App(): React.ReactElement {
         )}
 
         {activeNav.id === 'project-analysis' && (
-          <ProjectAnalysisPage
+          <div className="space-y-5">
+            <AIModelSelector
+              aiProvider={state.aiProvider}
+              aiModel={state.aiModel}
+              aiKeyConfigured={state.aiKeyConfigured}
+              cloudAiConsent={state.cloudAiConsent}
+              onChangeAiConfig={(provider, model) =>
+                vscode.postMessage({ type: 'webview:setAiConfig', provider, model })
+              }
+              onSaveAiKey={(provider, apiKey) =>
+                vscode.postMessage({ type: 'webview:saveAiKey', provider, apiKey })
+              }
+              onOpenKeyPortal={(provider) =>
+                vscode.postMessage({ type: 'webview:openAiKeyPortal', provider })
+              }
+              onToggleCloudConsent={(granted) =>
+                vscode.postMessage({ type: 'webview:setCloudConsent', granted })
+              }
+            />
+            <ProjectAnalysisPage
             workspace={state.workspace}
             projects={state.detectedProjects}
             selectedProject={selectedProject}
@@ -208,6 +227,7 @@ export function App(): React.ReactElement {
             onRemoveMedia={(mediaId) => vscode.postMessage({ type: 'webview:removeMedia', mediaId })}
             onAnalyseProject={() => vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' })}
           />
+          </div>
         )}
 
         {activeNav.id === 'post-studio' && (

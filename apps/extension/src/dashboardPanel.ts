@@ -42,6 +42,7 @@ import {
 } from '@dev2linkedin/configuration';
 import {
   buildSanitizedProjectManifest,
+  RedactionEngine,
   SecurityScanCache,
   SecurityScanner,
 } from '@dev2linkedin/security-scanner';
@@ -208,13 +209,21 @@ export class DashboardPanelManager implements vscode.Disposable {
         }
 
         this.loadingProgress = 25;
-        this.loadingStatusText = 'Analysing frameworks, dependencies & highlights...';
+        this.loadingStatusText = 'Running AI analysis on project files & architecture...';
         this.postMessage({
           type: 'extension:loading',
           isLoading: true,
           statusText: this.loadingStatusText,
           progress: this.loadingProgress,
         });
+
+        const selectedProj = this.getSelectedProject();
+        if (selectedProj) {
+          const aiOk = await this.runAiProjectAnalysis(selectedProj, workspace.path);
+          if (!aiOk && options.autoCapture) {
+            void this.promptForApiKeyOnce();
+          }
+        }
 
         if (options.autoCapture) {
           this.loadingProgress = 30;
@@ -285,23 +294,9 @@ export class DashboardPanelManager implements vscode.Disposable {
     const allMedia = projects.flatMap((p) => p.media ?? []);
 
     const displayName = workspaceName || rootProject.projectName;
-    const stackParts = [...allFrameworks, ...allLanguages].filter(
-      (s) => s && s.toLowerCase() !== 'monorepo',
-    );
-    const stackText = stackParts.length > 0 ? stackParts.join(', ') : rootProject.projectType;
     const rawSummary = (rootProject.readmeSummary || rootProject.description || '').trim();
     const isStarter = /^a new (?:flutter|react|node\.js|python) project\.?$/i.test(rawSummary);
-    const baseSummary = isStarter ? '' : rawSummary;
-
-    let brainstorm = baseSummary
-      ? `${baseSummary} Built as a ${rootProject.projectType} solution powered by ${stackText}.`
-      : `${displayName} is a ${rootProject.projectType} application powered by ${stackText}.`;
-
-    if (brainstorm.length < 520) {
-      const topDeps = allDependencies.slice(0, 6).join(', ');
-      const depsNote = topDeps ? ` Key packages and modules include ${topDeps}.` : '';
-      brainstorm = `${brainstorm} Designed with a clean, modular architecture, ${displayName} focuses on responsive user workflows, reliable performance, and maintainable engineering practices across ${stackText}.${depsNote} Every component is structured for real-world usability, smooth iteration, and dependable cross-platform delivery so teams and users get a fast, consistent experience from development through release.`;
-    }
+    const brainstorm = isStarter ? '' : rawSummary;
 
     return [
       {
@@ -607,15 +602,41 @@ export class DashboardPanelManager implements vscode.Disposable {
     }
   }
 
-  private async handleGeneratePost(
-    style: import('@dev2linkedin/shared-types').PostStyle,
-    tone: 'professional' | 'storytelling' | 'technical',
-  ): Promise<void> {
-    const selected = this.getSelectedProject();
-    if (!selected) return;
+  private async collectSafeExcerpts(
+    workspacePath: string,
+  ): Promise<Array<{ filePath: string; excerpt: string }>> {
+    const redactor = new RedactionEngine();
+    const candidates = [
+      'package.json',
+      'pubspec.yaml',
+      'pyproject.toml',
+      'README.md',
+      'lib/main.dart',
+      'src/index.ts',
+      'src/App.tsx',
+      'app.py',
+      'main.py',
+    ];
+    const excerpts: Array<{ filePath: string; excerpt: string }> = [];
+    for (const rel of candidates) {
+      if (excerpts.length >= 3) break;
+      try {
+        const content = await fs.readFile(path.join(workspacePath, rel), 'utf8');
+        excerpts.push({ filePath: rel, excerpt: redactor.redactText(content).slice(0, 1200) });
+      } catch {
+        // file not present
+      }
+    }
+    return excerpts;
+  }
 
+  private async runAiProjectAnalysis(
+    project: ProjectManifest,
+    workspacePath: string,
+  ): Promise<boolean> {
     await this.syncAiKeyStatus();
-    const manifest = buildSanitizedProjectManifest(selected, true);
+    const manifest = buildSanitizedProjectManifest(project, true);
+    const excerpts = await this.collectSafeExcerpts(workspacePath);
 
     const candidates: Array<{ providerId: AIProviderId; model: string; apiKey: string }> = [];
     const addCandidate = async (providerId: AIProviderId, model: string) => {
@@ -636,13 +657,23 @@ export class DashboardPanelManager implements vscode.Disposable {
       await addCandidate(entry.id, entry.models[0]?.id ?? '');
     }
 
-    let aiSucceeded = false;
     for (let i = 0; i < candidates.length; i++) {
       const cand = candidates[i];
       try {
         const provider = createAIProvider(cand.providerId, cand.apiKey, cand.model);
-        this.aiAnalysis = await this.aiAnalysisService.analyse(provider, manifest, []);
-        aiSucceeded = true;
+        const result = await this.aiAnalysisService.analyse(provider, manifest, excerpts);
+        this.aiAnalysis = result;
+
+        const featureLines = result.features.map((f) => `- ${f.claim}`).join('\n');
+        const aiSummary = [
+          result.description,
+          result.architecture ? `Architecture: ${result.architecture}` : '',
+          featureLines ? `Key Features:\n${featureLines}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        project.brainstorm = aiSummary;
         if (i > 0) {
           this.aiProvider = cand.providerId;
           this.aiModel = cand.model;
@@ -651,10 +682,26 @@ export class DashboardPanelManager implements vscode.Disposable {
             `Dev2Share: Primary AI model failed; automatically switched to ${cand.providerId} (${cand.model}).`,
           );
         }
-        break;
+        return true;
       } catch (err) {
         this.logger.warn(`AI provider ${cand.providerId} (${cand.model}) failed`, err);
       }
+    }
+
+    return false;
+  }
+
+  private async handleGeneratePost(
+    style: import('@dev2linkedin/shared-types').PostStyle,
+    tone: 'professional' | 'storytelling' | 'technical',
+  ): Promise<void> {
+    const selected = this.getSelectedProject();
+    if (!selected) return;
+
+    const workspace = detectWorkspaceInfo();
+    let aiSucceeded = Boolean(this.aiAnalysis && this.aiAnalysis.projectId === selected.projectId);
+    if (!aiSucceeded && workspace.available && workspace.path) {
+      aiSucceeded = await this.runAiProjectAnalysis(selected, workspace.path);
     }
 
     if (!aiSucceeded) {
