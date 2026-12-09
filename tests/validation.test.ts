@@ -27,4 +27,27 @@ describe('Webview message validation', () => {
     expect(validateWebviewMessage('hello').ok).toBe(false);
     expect(validateWebviewMessage({ type: 'evil:exec' }).ok).toBe(false);
   });
+
+  it('validates AI config, key saving, and key portal messages', () => {
+    expect(
+      validateWebviewMessage({
+        type: 'webview:setAiConfig',
+        provider: 'groq',
+        model: 'llama-3.3-70b-versatile',
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateWebviewMessage({
+        type: 'webview:saveAiKey',
+        provider: 'gemini',
+        apiKey: 'AIzaTest123',
+      }).ok,
+    ).toBe(true);
+    expect(validateWebviewMessage({ type: 'webview:openAiKeyPortal', provider: 'openrouter' }).ok).toBe(
+      true,
+    );
+    expect(validateWebviewMessage({ type: 'webview:openAiKeyPortal', provider: 'unknown' }).ok).toBe(
+      false,
+    );
+  });
 });

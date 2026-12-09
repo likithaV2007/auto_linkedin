@@ -3,18 +3,20 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type {
-  AIProviderId,
-  CompletionEvent,
-  DashboardState,
-  ExtensionToWebviewMessage,
-  GitHubUploadManifest,
-  NavSectionId,
-  ProjectAnalysisResult,
-  ProjectManifest,
-  ProjectMediaItem,
-  SecurityReport,
+import {
+  AI_MODEL_CATALOG,
+  type AIProviderId,
+  type CompletionEvent,
+  type DashboardState,
+  type ExtensionToWebviewMessage,
+  type GitHubUploadManifest,
+  type NavSectionId,
+  type ProjectAnalysisResult,
+  type ProjectManifest,
+  type ProjectMediaItem,
+  type SecurityReport,
 } from '@dev2linkedin/shared-types';
+import { createAIProvider, ProjectAnalysisService } from '@dev2linkedin/ai-analysis';
 import { validateWebviewMessage } from '@dev2linkedin/validation';
 import { scanWorkspace, validateMediaFile } from '@dev2linkedin/project-detection';
 import {
@@ -62,7 +64,10 @@ export class DashboardPanelManager implements vscode.Disposable {
   private githubUploadManifest: GitHubUploadManifest | null = null;
   private cloudAiConsent = false;
   private aiProvider: AIProviderId = 'gemini';
+  private aiModel = 'gemini-2.5-flash';
+  private aiKeyConfigured = false;
   private aiAnalysis: ProjectAnalysisResult | null = null;
+  private readonly aiAnalysisService = new ProjectAnalysisService();
   private linkedinAccessToken: string | null = null;
   private linkedinMemberName: string | null = null;
   private linkedinMemberUrn: string | null = null;
@@ -355,6 +360,7 @@ export class DashboardPanelManager implements vscode.Disposable {
     switch (msg.type) {
       case 'webview:ready':
         void this.restoreLinkedInSession();
+        void this.syncAiKeyStatus();
         if (this.isAnalysing) {
           this.postMessage({
             type: 'extension:loading',
@@ -433,52 +439,32 @@ export class DashboardPanelManager implements vscode.Disposable {
         this.cloudAiConsent = msg.granted;
         this.postState();
         break;
-      case 'webview:setAiProvider':
+      case 'webview:setAiProvider': {
         this.aiProvider = msg.provider;
-        this.postState();
-        break;
-      case 'webview:generatePost': {
-        const selected = this.getSelectedProject();
-        if (selected) {
-          const customDesc =
-            selected.brainstorm || selected.readmeSummary || selected.description || '';
-
-          const selectedMedia = this.getMergedMedia().filter((m) => m.selected);
-          const hasImages = selectedMedia.some((m) => m.kind === 'image' || m.kind === 'logo');
-          const hasVideo = selectedMedia.some((m) => m.kind === 'video');
-          const mediaParts: string[] = [];
-          if (hasImages) mediaParts.push('project screenshots');
-          if (hasVideo) mediaParts.push('a full-process walkthrough demo video');
-          const attachedMediaSummary =
-            mediaParts.length > 0
-              ? `Attached ${mediaParts.join(' and ')} showcasing ${selected.projectName} in action.`
-              : undefined;
-
-          const problemStatement = `Developers building ${selected.projectType} applications like ${selected.projectName} often spend significant manual effort documenting features, capturing visuals, and publishing consistent project updates.`;
-
-          const draft = this.postGen.generateFromProject(
-            selected,
-            {
-              style: msg.style,
-              tone: msg.tone,
-              length: 'medium',
-              language: 'en',
-              includeHashtags: true,
-              includeEmojis: true,
-              technicalDetail: 'medium',
-              customDescription: customDesc,
-              problemStatement,
-              developedBy: selected.developedBy,
-              teamCrew: selected.teamCrew,
-              attachedMediaSummary,
-            },
-            this.aiAnalysis,
-          );
-          this.draftManager.save(draft);
-          void this.context.globalState?.update('dev2linkedin.drafts', this.draftManager.exportSnapshot());
-          this.activeSection = 'post-studio';
-          this.postState();
+        const entry = AI_MODEL_CATALOG.find((p) => p.id === msg.provider);
+        if (entry && !entry.models.some((m) => m.id === this.aiModel)) {
+          this.aiModel = entry.models[0]?.id ?? this.aiModel;
         }
+        void this.syncAiKeyStatus().then(() => this.postState());
+        break;
+      }
+      case 'webview:setAiConfig':
+        this.aiProvider = msg.provider;
+        this.aiModel = msg.model;
+        void this.syncAiKeyStatus().then(() => this.postState());
+        break;
+      case 'webview:saveAiKey':
+        void this.saveAiKey(msg.provider, msg.apiKey);
+        break;
+      case 'webview:openAiKeyPortal': {
+        const entry = AI_MODEL_CATALOG.find((p) => p.id === msg.provider);
+        if (entry) {
+          void vscode.env.openExternal(vscode.Uri.parse(entry.keyPortalUrl));
+        }
+        break;
+      }
+      case 'webview:generatePost': {
+        void this.handleGeneratePost(msg.style, msg.tone);
         break;
       }
       case 'webview:saveDraft':
@@ -535,6 +521,93 @@ export class DashboardPanelManager implements vscode.Disposable {
     }
   }
 
+  private async syncAiKeyStatus(): Promise<void> {
+    if (this.aiProvider === 'ollama') {
+      this.aiKeyConfigured = true;
+      return;
+    }
+    const stored = await this.context.secrets?.get(`dev2linkedin.aiKey.${this.aiProvider}`);
+    this.aiKeyConfigured = Boolean(stored && stored.trim().length > 0);
+  }
+
+  private async saveAiKey(provider: AIProviderId, apiKey: string): Promise<void> {
+    if (!apiKey) {
+      await this.context.secrets?.delete(`dev2linkedin.aiKey.${provider}`);
+      if (this.aiProvider === provider) {
+        this.aiKeyConfigured = provider === 'ollama';
+      }
+      this.postState();
+      return;
+    }
+    await this.context.secrets?.store(`dev2linkedin.aiKey.${provider}`, apiKey);
+    this.aiProvider = provider;
+    this.aiKeyConfigured = true;
+    this.postState();
+    void vscode.window.showInformationMessage(`Dev2Share: Saved API key for ${provider} in SecretStorage.`);
+  }
+
+  private async handleGeneratePost(
+    style: import('@dev2linkedin/shared-types').PostStyle,
+    tone: 'professional' | 'storytelling' | 'technical',
+  ): Promise<void> {
+    const selected = this.getSelectedProject();
+    if (!selected) return;
+
+    await this.syncAiKeyStatus();
+    const isLocalOllama = this.aiProvider === 'ollama';
+    const canRunAi = isLocalOllama || (this.aiKeyConfigured && this.cloudAiConsent);
+
+    if (canRunAi) {
+      try {
+        const apiKey = isLocalOllama
+          ? ''
+          : ((await this.context.secrets?.get(`dev2linkedin.aiKey.${this.aiProvider}`)) ?? '');
+        const provider = createAIProvider(this.aiProvider, apiKey, this.aiModel);
+        const manifest = buildSanitizedProjectManifest(selected, true);
+        this.aiAnalysis = await this.aiAnalysisService.analyse(provider, manifest, []);
+      } catch (err) {
+        this.logger.warn('AI analysis failed; falling back to local generation', err);
+      }
+    }
+
+    const customDesc = selected.brainstorm || selected.readmeSummary || selected.description || '';
+    const selectedMedia = this.getMergedMedia().filter((m) => m.selected);
+    const hasImages = selectedMedia.some((m) => m.kind === 'image' || m.kind === 'logo');
+    const hasVideo = selectedMedia.some((m) => m.kind === 'video');
+    const mediaParts: string[] = [];
+    if (hasImages) mediaParts.push('project screenshots');
+    if (hasVideo) mediaParts.push('a full-process walkthrough demo video');
+    const attachedMediaSummary =
+      mediaParts.length > 0
+        ? `Attached ${mediaParts.join(' and ')} showcasing ${selected.projectName} in action.`
+        : undefined;
+
+    const problemStatement = `Developers building ${selected.projectType} applications like ${selected.projectName} often spend significant manual effort documenting features, capturing visuals, and publishing consistent project updates.`;
+
+    const draft = this.postGen.generateFromProject(
+      selected,
+      {
+        style,
+        tone,
+        length: 'medium',
+        language: 'en',
+        includeHashtags: true,
+        includeEmojis: true,
+        technicalDetail: 'medium',
+        customDescription: customDesc,
+        problemStatement,
+        developedBy: selected.developedBy,
+        teamCrew: selected.teamCrew,
+        attachedMediaSummary,
+      },
+      this.aiAnalysis,
+    );
+    this.draftManager.save(draft);
+    void this.context.globalState?.update('dev2linkedin.drafts', this.draftManager.exportSnapshot());
+    this.activeSection = 'post-studio';
+    this.postState();
+  }
+
   private buildState(): DashboardState {
     const version =
       typeof this.context.extension.packageJSON?.version === 'string'
@@ -569,6 +642,8 @@ export class DashboardPanelManager implements vscode.Disposable {
       githubUploadManifest: this.githubUploadManifest,
       cloudAiConsent: this.cloudAiConsent,
       aiProvider: this.aiProvider,
+      aiModel: this.aiModel,
+      aiKeyConfigured: this.aiKeyConfigured,
       aiAnalysis: this.aiAnalysis,
       postDrafts: drafts,
       githubHistory: this.repoHistory.list(),

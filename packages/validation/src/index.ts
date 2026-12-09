@@ -1,6 +1,14 @@
-import { NAV_SECTIONS, type NavSectionId, type PostStyle, type WebviewToExtensionMessage } from '@dev2linkedin/shared-types';
+import {
+  AI_MODEL_CATALOG,
+  NAV_SECTIONS,
+  type AIProviderId,
+  type NavSectionId,
+  type PostStyle,
+  type WebviewToExtensionMessage,
+} from '@dev2linkedin/shared-types';
 
 const VALID_NAV_SECTIONS = new Set<string>(NAV_SECTIONS.map((s) => s.id));
+const VALID_AI_PROVIDERS = new Set<string>(AI_MODEL_CATALOG.map((p) => p.id));
 const VALID_COMMANDS = new Set<string>(['analyseProject', 'generatePost', 'openSettings']);
 
 export interface ValidationResult<T> {
@@ -73,10 +81,63 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
     }
 
     case 'webview:setAiProvider': {
-      if (record.provider !== 'openai' && record.provider !== 'gemini') {
+      if (typeof record.provider !== 'string' || !VALID_AI_PROVIDERS.has(record.provider)) {
         return { ok: false, error: 'Invalid AI provider.' };
       }
-      return { ok: true, value: { type: 'webview:setAiProvider', provider: record.provider } };
+      return {
+        ok: true,
+        value: { type: 'webview:setAiProvider', provider: record.provider as AIProviderId },
+      };
+    }
+
+    case 'webview:setAiConfig': {
+      if (
+        typeof record.provider !== 'string' ||
+        !VALID_AI_PROVIDERS.has(record.provider) ||
+        typeof record.model !== 'string' ||
+        record.model.trim().length === 0
+      ) {
+        return { ok: false, error: 'Invalid AI provider or model.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'webview:setAiConfig',
+          provider: record.provider as AIProviderId,
+          model: record.model.trim(),
+        },
+      };
+    }
+
+    case 'webview:saveAiKey': {
+      if (
+        typeof record.provider !== 'string' ||
+        !VALID_AI_PROVIDERS.has(record.provider) ||
+        typeof record.apiKey !== 'string'
+      ) {
+        return { ok: false, error: 'Invalid AI key payload.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'webview:saveAiKey',
+          provider: record.provider as AIProviderId,
+          apiKey: record.apiKey.trim(),
+        },
+      };
+    }
+
+    case 'webview:openAiKeyPortal': {
+      if (typeof record.provider !== 'string' || !VALID_AI_PROVIDERS.has(record.provider)) {
+        return { ok: false, error: 'Invalid AI provider for key portal.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'webview:openAiKeyPortal',
+          provider: record.provider as AIProviderId,
+        },
+      };
     }
 
     case 'webview:generatePost': {

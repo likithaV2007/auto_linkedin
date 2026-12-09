@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   AIProviderError,
+  createAIProvider,
   GeminiProvider,
   OpenAIProvider,
   ProjectAnalysisService,
@@ -95,5 +96,33 @@ describe('AI Project Analysis Engine (Milestone 05)', () => {
 
     const unauthProvider = new OpenAIProvider('', 'gpt-4o-mini');
     await expect(service.analyse(unauthProvider, baseManifest)).rejects.toBeInstanceOf(AIProviderError);
+  });
+
+  it('supports free-tier providers (Groq, OpenRouter, Hugging Face, Ollama) via createAIProvider', async () => {
+    const mockOpenAICompatFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(validPayload) } }],
+          usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+        }),
+        { status: 200 },
+      ),
+    );
+    const mockOllamaFetch = vi.fn(async () =>
+      new Response(JSON.stringify({ message: { content: JSON.stringify(validPayload) } }), {
+        status: 200,
+      }),
+    );
+
+    const service = new ProjectAnalysisService();
+    const groq = createAIProvider('groq', 'gsk_test', 'llama-3.3-70b-versatile', mockOpenAICompatFetch as typeof fetch);
+    const openrouter = createAIProvider('openrouter', 'sk-or-test', undefined, mockOpenAICompatFetch as typeof fetch);
+    const hf = createAIProvider('huggingface', 'hf_test', undefined, mockOpenAICompatFetch as typeof fetch);
+    const ollama = createAIProvider('ollama', '', 'llama3.2', mockOllamaFetch as typeof fetch);
+
+    expect((await service.analyse(groq, baseManifest)).provider).toBe('groq');
+    expect((await service.analyse(openrouter, baseManifest)).provider).toBe('openrouter');
+    expect((await service.analyse(hf, baseManifest)).provider).toBe('huggingface');
+    expect((await service.analyse(ollama, baseManifest)).provider).toBe('ollama');
   });
 });

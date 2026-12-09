@@ -174,6 +174,8 @@ async function startStaticPreviewServer(
         githubUploadManifest: null,
         cloudAiConsent: false,
         aiProvider: 'gemini',
+        aiModel: 'gemini-2.5-flash',
+        aiKeyConfigured: false,
         aiAnalysis: null,
         postDrafts: [{
           draftId: 'draft-preview',
