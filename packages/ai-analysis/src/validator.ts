@@ -7,23 +7,25 @@ export const AnalysisOutputSchema = z.object({
   projectName: z.string().min(1),
   projectCategory: z.string().min(1),
   description: z.string().min(1),
-  mainTechnologies: z.array(z.string()),
-  frameworks: z.array(z.string()),
-  architecture: z.string(),
-  features: z.array(
-    z.object({
-      claim: z.string().min(1),
-      evidenceSource: z.string().min(1),
-    }),
-  ),
-  backendComponents: z.array(z.string()),
-  frontendComponents: z.array(z.string()),
-  integrations: z.array(z.string()),
-  deploymentInfo: z.string().nullable(),
-  evidenceSources: z.array(z.string()),
-  missingInformation: z.array(z.string()),
-  securityWarnings: z.array(z.string()),
-  showcaseReadiness: z.enum(['ready', 'needs-info', 'blocked']),
+  mainTechnologies: z.array(z.string()).default([]),
+  frameworks: z.array(z.string()).default([]),
+  architecture: z.string().default(''),
+  features: z
+    .array(
+      z.object({
+        claim: z.string().min(1),
+        evidenceSource: z.string().min(1),
+      }),
+    )
+    .default([]),
+  backendComponents: z.array(z.string()).default([]),
+  frontendComponents: z.array(z.string()).default([]),
+  integrations: z.array(z.string()).default([]),
+  deploymentInfo: z.string().nullable().default(null),
+  evidenceSources: z.array(z.string()).default([]),
+  missingInformation: z.array(z.string()).default([]),
+  securityWarnings: z.array(z.string()).default([]),
+  showcaseReadiness: z.enum(['ready', 'needs-info', 'blocked']).default('ready'),
 });
 
 export class StructuredOutputValidator {

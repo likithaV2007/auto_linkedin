@@ -510,6 +510,19 @@ async function captureWebUrl(
     await cdp.send('Runtime.enable');
     await cdp.send('Page.navigate', { url });
     await new Promise((r) => setTimeout(r, 1500));
+
+    const loadCheck = await cdp.send<{ result?: { value?: boolean } }>('Runtime.evaluate', {
+      returnByValue: true,
+      expression: `(() => {
+        const href = window.location.href || '';
+        const text = (document.body && document.body.innerText) || '';
+        return href.startsWith('chrome-error://') || text.includes("This site can't be reached") || text.includes('ERR_CONNECTION_REFUSED');
+      })()`,
+    });
+    if (loadCheck.result?.value) {
+      return { screenshotPaths: [] };
+    }
+
     onProgress?.(45, 'Capturing project screenshots...');
 
     const MAX_SCREENSHOTS = 8;
@@ -572,6 +585,11 @@ async function captureWebUrl(
         const route = routeLinks[i];
         await cdp.send('Page.navigate', { url: route.url });
         await new Promise((r) => setTimeout(r, 1000));
+        const routeErr = await cdp.send<{ result?: { value?: boolean } }>('Runtime.evaluate', {
+          returnByValue: true,
+          expression: `window.location.href.startsWith('chrome-error://')`,
+        });
+        if (routeErr.result?.value) continue;
         const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
         const shotPath = path.join(outDir, makeSafeName(route.label, `Page ${screenshotPaths.length + 1}`));
         await fs.writeFile(shotPath, Buffer.from(shot.data, 'base64'));
@@ -986,7 +1004,14 @@ export async function autoCaptureProjectMedia(
     }
 
     if (targetUrl) {
-      const { screenshotPaths, videoPath } = await captureWebUrl(targetUrl, outDir, onProgress);
+      let { screenshotPaths, videoPath } = await captureWebUrl(targetUrl, outDir, onProgress);
+      if (screenshotPaths.length === 0) {
+        staticServer?.close();
+        staticServer = await startStaticPreviewServer(workspacePath);
+        if (staticServer?.url && staticServer.url !== targetUrl) {
+          ({ screenshotPaths, videoPath } = await captureWebUrl(staticServer.url, outDir, onProgress));
+        }
+      }
       for (const shotPath of screenshotPaths) {
         if (existsSync(shotPath)) {
           captured.push({

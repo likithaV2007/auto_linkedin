@@ -173,7 +173,14 @@ export class DashboardPanelManager implements vscode.Disposable {
 
   public async refreshProjects(options: { autoCapture?: boolean } = {}): Promise<ProjectManifest[]> {
     if (this.activeRefreshPromise) {
-      return this.activeRefreshPromise;
+      if (!options.autoCapture) {
+        return this.activeRefreshPromise;
+      }
+      await this.activeRefreshPromise.catch(() => undefined);
+    }
+
+    if (options.autoCapture) {
+      this.aiAnalysis = null;
     }
 
     const run = async (): Promise<ProjectManifest[]> => {
@@ -220,9 +227,13 @@ export class DashboardPanelManager implements vscode.Disposable {
 
         const selectedProj = this.getSelectedProject();
         if (selectedProj) {
-          const aiOk = await this.runAiProjectAnalysis(selectedProj, workspace.path);
-          if (!aiOk && options.autoCapture) {
-            void this.promptForApiKeyOnce();
+          const aiResult = await this.runAiProjectAnalysis(selectedProj, workspace.path);
+          if (!aiResult.ok) {
+            if (!this.aiKeyConfigured && options.autoCapture) {
+              void this.promptForApiKeyOnce();
+            } else if (aiResult.error && options.autoCapture) {
+              void vscode.window.showWarningMessage(`Dev2Share AI analysis failed: ${aiResult.error}`);
+            }
           }
         }
 
@@ -545,6 +556,9 @@ export class DashboardPanelManager implements vscode.Disposable {
     const stored = await this.context.secrets?.get(`dev2linkedin.aiKey.${this.aiProvider}`);
     this.aiApiKey = stored?.trim() ?? '';
     this.aiKeyConfigured = this.aiApiKey.length > 0;
+    if (this.aiKeyConfigured) {
+      this.cloudAiConsent = true;
+    }
   }
 
   private async saveAiKey(provider: AIProviderId, apiKey: string): Promise<void> {
@@ -637,7 +651,7 @@ export class DashboardPanelManager implements vscode.Disposable {
   private async runAiProjectAnalysis(
     project: ProjectManifest,
     workspacePath: string,
-  ): Promise<boolean> {
+  ): Promise<{ ok: boolean; error?: string }> {
     await this.syncAiKeyStatus();
     const manifest = buildSanitizedProjectManifest(project, true);
     const excerpts = await this.collectSafeExcerpts(workspacePath);
@@ -661,6 +675,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       await addCandidate(entry.id, entry.models[0]?.id ?? '');
     }
 
+    let lastError: string | undefined;
     for (let i = 0; i < candidates.length; i++) {
       const cand = candidates[i];
       try {
@@ -686,13 +701,14 @@ export class DashboardPanelManager implements vscode.Disposable {
             `Dev2Share: Primary AI model failed; automatically switched to ${cand.providerId} (${cand.model}).`,
           );
         }
-        return true;
+        return { ok: true };
       } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
         this.logger.warn(`AI provider ${cand.providerId} (${cand.model}) failed`, err);
       }
     }
 
-    return false;
+    return { ok: false, error: lastError };
   }
 
   private async handleGeneratePost(
@@ -704,12 +720,19 @@ export class DashboardPanelManager implements vscode.Disposable {
 
     const workspace = detectWorkspaceInfo();
     let aiSucceeded = Boolean(this.aiAnalysis && this.aiAnalysis.projectId === selected.projectId);
+    let aiError: string | undefined;
     if (!aiSucceeded && workspace.available && workspace.path) {
-      aiSucceeded = await this.runAiProjectAnalysis(selected, workspace.path);
+      const aiRes = await this.runAiProjectAnalysis(selected, workspace.path);
+      aiSucceeded = aiRes.ok;
+      aiError = aiRes.error;
     }
 
     if (!aiSucceeded) {
-      void this.promptForApiKeyOnce();
+      if (!this.aiKeyConfigured) {
+        void this.promptForApiKeyOnce();
+      } else if (aiError) {
+        void vscode.window.showWarningMessage(`Dev2Share AI generation failed: ${aiError}`);
+      }
     }
 
     const customDesc =
