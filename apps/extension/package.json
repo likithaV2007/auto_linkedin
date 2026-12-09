@@ -107,6 +107,11 @@
           "default": "202610",
           "description": "LinkedIn REST API version header (YYYYMM) used for Images, Videos, and Posts APIs."
         },
+        "dev2linkedin.oauthBackendUrl": {
+          "type": "string",
+          "default": "https://dev2share-oauth-backend.onrender.com",
+          "description": "HTTPS URL of the Dev2Share OAuth service used for LinkedIn 3-legged sign-in."
+        },
         "dev2linkedin.completion.enabled": {
           "type": "boolean",
           "default": true,

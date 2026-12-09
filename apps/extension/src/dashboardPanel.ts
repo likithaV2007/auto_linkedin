@@ -31,6 +31,7 @@ import {
 } from '@dev2linkedin/linkedin-publishing';
 import {
   CONFIG_SECTION,
+  DEFAULT_OAUTH_BACKEND_URL,
   SUPPORTED_LINKEDIN_API_VERSION,
 } from '@dev2linkedin/configuration';
 import {
@@ -754,11 +755,25 @@ export class DashboardPanelManager implements vscode.Disposable {
   }
 
   private async signInWithLinkedIn(): Promise<void> {
-    const backendUrl = (process.env.DEV2SHARE_BACKEND_URL ?? 'http://127.0.0.1:4100').replace(/\/$/, '');
+    const configuredBackend = vscode.workspace
+      .getConfiguration(CONFIG_SECTION)
+      .get<string>('oauthBackendUrl', DEFAULT_OAUTH_BACKEND_URL)
+      .trim();
+    const backendUrl = (
+      process.env.DEV2SHARE_BACKEND_URL ??
+      (configuredBackend || DEFAULT_OAUTH_BACKEND_URL)
+    ).replace(/\/$/, '');
     const loopback = new LoopbackOAuthServer();
 
     try {
-      const healthRes = await fetch(`${backendUrl}/health`);
+      const healthRes = await vscode.window.withProgress(
+        {
+          location: vscode.ProgressLocation.Notification,
+          title: 'Dev2Share: Connecting to LinkedIn sign-in service (may take ~30s if waking up)...',
+          cancellable: false,
+        },
+        () => fetch(`${backendUrl}/health`),
+      );
       if (!healthRes.ok) {
         throw new Error(`OAuth backend health check failed (HTTP ${healthRes.status}).`);
       }
