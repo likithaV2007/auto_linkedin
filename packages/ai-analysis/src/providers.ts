@@ -274,3 +274,64 @@ export function createAIProvider(
       throw new AIProviderError('unsupported_provider', `Unsupported AI provider: ${String(providerId)}`);
   }
 }
+
+export async function verifyProviderApiKey(
+  providerId: AIProviderId,
+  apiKey: string,
+  fetcher: FetchLike = fetch,
+): Promise<{ valid: boolean; reason?: string }> {
+  const trimmed = apiKey.trim();
+  if (providerId === 'ollama') {
+    try {
+      const res = await fetcher('http://localhost:11434/api/tags', { signal: AbortSignal.timeout(3000) });
+      return res.ok ? { valid: true } : { valid: false, reason: `Ollama returned HTTP ${res.status}` };
+    } catch {
+      return { valid: false, reason: 'Ollama is not running on http://localhost:11434.' };
+    }
+  }
+
+  if (!trimmed) {
+    return { valid: false, reason: 'API key cannot be empty.' };
+  }
+
+  try {
+    let res: Response;
+    if (providerId === 'gemini') {
+      res = await fetcher(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(trimmed)}`,
+        { signal: AbortSignal.timeout(6000) },
+      );
+    } else if (providerId === 'groq') {
+      res = await fetcher('https://api.groq.com/openai/v1/models', {
+        headers: { Authorization: `Bearer ${trimmed}` },
+        signal: AbortSignal.timeout(6000),
+      });
+    } else if (providerId === 'openrouter') {
+      res = await fetcher('https://openrouter.ai/api/v1/auth/key', {
+        headers: { Authorization: `Bearer ${trimmed}` },
+        signal: AbortSignal.timeout(6000),
+      });
+    } else if (providerId === 'huggingface') {
+      res = await fetcher('https://huggingface.co/api/whoami-v2', {
+        headers: { Authorization: `Bearer ${trimmed}` },
+        signal: AbortSignal.timeout(6000),
+      });
+    } else {
+      res = await fetcher('https://api.openai.com/v1/models', {
+        headers: { Authorization: `Bearer ${trimmed}` },
+        signal: AbortSignal.timeout(6000),
+      });
+    }
+
+    if (res.ok) return { valid: true };
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
+      return { valid: false, reason: `API key rejected (HTTP ${res.status}).` };
+    }
+    return { valid: false, reason: `Verification failed (HTTP ${res.status}).` };
+  } catch (err) {
+    return {
+      valid: false,
+      reason: `Network error while verifying key: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}

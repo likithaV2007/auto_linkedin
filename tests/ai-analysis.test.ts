@@ -7,6 +7,7 @@ import {
   ProjectAnalysisService,
   ProviderSelector,
   TokenUsageTracker,
+  verifyProviderApiKey,
 } from '@dev2linkedin/ai-analysis';
 import type { SanitizedProjectManifest } from '@dev2linkedin/shared-types';
 
@@ -124,5 +125,17 @@ describe('AI Project Analysis Engine (Milestone 05)', () => {
     expect((await service.analyse(openrouter, baseManifest)).provider).toBe('openrouter');
     expect((await service.analyse(hf, baseManifest)).provider).toBe('huggingface');
     expect((await service.analyse(ollama, baseManifest)).provider).toBe('ollama');
+  });
+
+  it('verifies provider API keys and rejects invalid ones', async () => {
+    const okFetch = vi.fn(async () => new Response('{}', { status: 200 }));
+    const badFetch = vi.fn(async () => new Response('invalid', { status: 400 }));
+
+    expect(await verifyProviderApiKey('gemini', 'AIzaValid', okFetch as typeof fetch)).toEqual({
+      valid: true,
+    });
+    const badRes = await verifyProviderApiKey('gemini', 'AQ.InvalidKey', badFetch as typeof fetch);
+    expect(badRes.valid).toBe(false);
+    expect(badRes.reason).toContain('400');
   });
 });

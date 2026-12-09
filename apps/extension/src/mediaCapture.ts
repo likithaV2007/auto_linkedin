@@ -36,31 +36,68 @@ function findBrowserExecutable(): string | null {
 }
 
 async function probeRunningDevServer(): Promise<string | null> {
-  for (const port of COMMON_DEV_PORTS) {
-    const url = `http://127.0.0.1:${port}/`;
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 250);
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timer);
-      if (res.ok) return url;
-    } catch {
-      // not running
+  for (const host of ['127.0.0.1', 'localhost']) {
+    for (const port of COMMON_DEV_PORTS) {
+      const url = `http://${host}:${port}/`;
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 250);
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(timer);
+        if (res.ok) return url;
+      } catch {
+        // not running
+      }
     }
   }
   return null;
 }
 
-async function startStaticPreviewServer(
-  workspacePath: string,
-): Promise<{ url: string; close: () => void } | null> {
-  const htmlCandidates = [
+async function collectHtmlCandidates(workspacePath: string): Promise<string[]> {
+  const candidates = [
     path.join(workspacePath, 'dist', 'index.html'),
     path.join(workspacePath, 'build', 'index.html'),
     path.join(workspacePath, 'out', 'index.html'),
     path.join(workspacePath, 'index.html'),
     path.join(workspacePath, 'public', 'index.html'),
   ];
+
+  // Also check common monorepo sub-app folders (apps/*, packages/*, web, client, frontend)
+  const subRoots = ['apps', 'packages'];
+  for (const subRoot of subRoots) {
+    const dirPath = path.join(workspacePath, subRoot);
+    try {
+      const entries = await fs.readdir(dirPath, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const base = path.join(dirPath, entry.name);
+        candidates.push(
+          path.join(base, 'dist', 'index.html'),
+          path.join(base, 'build', 'index.html'),
+          path.join(base, 'out', 'index.html'),
+        );
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const folder of ['web', 'client', 'frontend']) {
+    const base = path.join(workspacePath, folder);
+    candidates.push(
+      path.join(base, 'dist', 'index.html'),
+      path.join(base, 'build', 'index.html'),
+      path.join(base, 'out', 'index.html'),
+    );
+  }
+
+  return candidates;
+}
+
+async function startStaticPreviewServer(
+  workspacePath: string,
+): Promise<{ url: string; close: () => void } | null> {
+  const htmlCandidates = await collectHtmlCandidates(workspacePath);
 
   for (const htmlFile of htmlCandidates) {
     if (existsSync(htmlFile)) {
@@ -247,7 +284,43 @@ async function startStaticPreviewServer(
     }
   }
 
-  // Universal fallback preview card for CLI tools, APIs, mobile/desktop apps without a web index.html
+async function findSafeCommonCodeSnippet(
+  workspacePath: string,
+): Promise<{ fileName: string; code: string } | null> {
+  const candidates = [
+    'src/index.ts',
+    'src/app.ts',
+    'src/server.ts',
+    'index.js',
+    'app.py',
+    'main.py',
+    'src/main.py',
+    'main.go',
+    'src/main.rs',
+    'Program.cs',
+    'package.json',
+    'README.md',
+  ];
+  const secretRe = /(?:AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|PRIVATE KEY|password\s*[:=]|secret\s*[:=])/i;
+
+  for (const rel of candidates) {
+    const full = path.join(workspacePath, rel);
+    if (!existsSync(full)) continue;
+    try {
+      const content = await fs.readFile(full, 'utf8');
+      if (secretRe.test(content)) continue;
+      const snippet = content.split(/\r?\n/).slice(0, 26).join('\n').trim();
+      if (snippet.length > 0) {
+        return { fileName: rel, code: snippet };
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+  // Universal fallback: safe non-sensitive code preview for backend/CLI, or showcase card
   const projectName = path.basename(workspacePath);
   let description = `Project showcase for ${projectName}`;
   let badge = 'Project';
@@ -268,11 +341,41 @@ async function startStaticPreviewServer(
     // ignore
   }
 
+  const codeSnippet = await findSafeCommonCodeSnippet(workspacePath);
   const esc = (s: string) =>
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
   const cardServer = http.createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    if (codeSnippet) {
+      const numberedLines = codeSnippet.code
+        .split('\n')
+        .map(
+          (line, idx) =>
+            `<div style="display:flex;gap:16px;"><span style="color:#4b5563;user-select:none;min-width:24px;text-align:right;">${idx + 1}</span><span style="color:#e5e7eb;white-space:pre;">${esc(line)}</span></div>`,
+        )
+        .join('');
+      res.end(`<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>${esc(projectName)}</title></head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0d14;color:#e5e7eb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <div style="max-width:920px;width:92%;background:#131724;border:1px solid #262c3f;border-radius:14px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,0.5);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 18px;background:#191e2e;border-bottom:1px solid #262c3f;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="width:10px;height:10px;border-radius:50%;background:#ef4444;display:inline-block;"></span>
+        <span style="width:10px;height:10px;border-radius:50%;background:#f59e0b;display:inline-block;"></span>
+        <span style="width:10px;height:10px;border-radius:50%;background:#10b981;display:inline-block;"></span>
+        <span style="margin-left:8px;font-size:12px;color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${esc(codeSnippet.fileName)}</span>
+      </div>
+      <span style="font-size:11px;color:#c4b5fd;background:rgba(139,92,246,0.18);padding:2px 10px;border-radius:999px;">${esc(projectName)}</span>
+    </div>
+    <div style="padding:18px 20px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.65;overflow:hidden;">${numberedLines}</div>
+  </div>
+</body>
+</html>`);
+      return;
+    }
+
     res.end(`<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8" /><title>${esc(projectName)}</title></head>
@@ -761,13 +864,102 @@ $bmp.Dispose()
   });
 }
 
+async function startTemporaryWebsiteDevServer(
+  workspacePath: string,
+  onProgress?: (percent: number, stageText: string) => void,
+): Promise<{ url: string; close: () => void } | null> {
+  const pkgPath = path.join(workspacePath, 'package.json');
+  if (!existsSync(pkgPath)) return null;
+
+  let scriptName: 'dev' | 'start' | null = null;
+  try {
+    const pkg = JSON.parse(await fs.readFile(pkgPath, 'utf8')) as {
+      scripts?: Record<string, string>;
+    };
+    if (pkg.scripts?.dev) scriptName = 'dev';
+    else if (pkg.scripts?.start) scriptName = 'start';
+  } catch {
+    return null;
+  }
+  if (!scriptName) return null;
+
+  const pm = existsSync(path.join(workspacePath, 'pnpm-lock.yaml'))
+    ? 'pnpm'
+    : existsSync(path.join(workspacePath, 'yarn.lock'))
+      ? 'yarn'
+      : 'npm';
+
+  onProgress?.(32, `Starting ${pm} run ${scriptName} on localhost...`);
+
+  const proc = childProcess.spawn(pm, ['run', scriptName], {
+    cwd: workspacePath,
+    detached: process.platform !== 'win32',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  const killTree = () => {
+    try {
+      if (process.platform === 'win32' && proc.pid) {
+        childProcess.spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+      } else if (proc.pid) {
+        process.kill(-proc.pid, 'SIGTERM');
+      }
+    } catch {
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  let detectedUrl: string | null = null;
+  const onOutput = (chunk: Buffer) => {
+    const text = chunk.toString('utf8');
+    const match = text.match(/https?:\/\/(?:localhost|127\.0\.0\.1):\d{2,5}\/?/i);
+    if (match?.[0]) {
+      detectedUrl = match[0];
+    }
+  };
+  proc.stdout?.on('data', onOutput);
+  proc.stderr?.on('data', onOutput);
+
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null) break;
+    if (detectedUrl) {
+      try {
+        const res = await fetch(detectedUrl, { signal: AbortSignal.timeout(500) });
+        if (res.ok) {
+          return { url: detectedUrl, close: killTree };
+        }
+      } catch {
+        // still booting
+      }
+    }
+    const probed = await probeRunningDevServer();
+    if (probed) {
+      return { url: probed, close: killTree };
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+
+  killTree();
+  return null;
+}
+
 /**
  * Automatically captures multiple screenshots and a 10-second demo video for websites/extensions.
  */
 export async function autoCaptureProjectMedia(
   workspacePath: string,
   onProgress?: (percent: number, stageText: string) => void,
+  projectType?: string,
 ): Promise<ProjectMediaItem[]> {
+  // Mobile apps should use only the detected app logo, not auto-captured web/card screenshots.
+  if (projectType && ['flutter', 'dart', 'mobile-app'].includes(projectType.toLowerCase())) {
+    return [];
+  }
   const outDir = path.join(
     os.tmpdir(),
     `dev2share-capture-${crypto.createHash('sha1').update(workspacePath).digest('hex').slice(0, 10)}`,
@@ -776,10 +968,17 @@ export async function autoCaptureProjectMedia(
 
   const captured: ProjectMediaItem[] = [];
   let staticServer: { url: string; close: () => void } | null = null;
+  const isWebsiteProject =
+    projectType &&
+    ['website', 'react', 'nextjs', 'vue', 'angular'].includes(projectType.toLowerCase());
 
   try {
     const runningUrl = await probeRunningDevServer();
     let targetUrl = runningUrl;
+    if (!targetUrl && isWebsiteProject) {
+      staticServer = await startTemporaryWebsiteDevServer(workspacePath, onProgress);
+      targetUrl = staticServer?.url ?? null;
+    }
     if (!targetUrl) {
       staticServer = await startStaticPreviewServer(workspacePath);
       targetUrl = staticServer?.url ?? null;

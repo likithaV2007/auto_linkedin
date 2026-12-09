@@ -49,6 +49,14 @@ export async function parseReadmeSummary(
     .filter((line) => line.length > 15);
 
   const summary = lines.slice(0, 3).join(' ').replace(/\s+/g, ' ').trim();
+  const isStarterBoilerplate =
+    /this template provides a minimal setup|this is a next\.js project bootstrapped|getting started with create react app|this project was bootstrapped with|^a new flutter project\.?$/i.test(
+      summary,
+    );
+  if (isStarterBoilerplate) {
+    return '';
+  }
+
   if (summary.length <= 360) return summary;
   const cut = summary.slice(0, 360);
   const lastPeriod = cut.lastIndexOf('.');

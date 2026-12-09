@@ -157,19 +157,28 @@ export class PostGenerationService {
       .replace(/\s{2,}/g, ' ')
       .trim();
 
-    const description =
-      options.customDescription?.trim()
-        ? cleanDescription
-        : `What we built: ${cleanDescription}\n\nWhy we built it: We wanted a simple, trustworthy way for anyone—whether technical or non-technical—to turn real progress into clear updates they can review and share with confidence.`;
-
-    const problemStatement =
-      options.problemStatement?.trim() ||
-      `Sharing project progress online often takes too much manual writing, or ends up sounding overly technical for everyday readers—while teams still want to stay safe and review everything before it goes public.`;
-
     const technologies = analysis?.mainTechnologies?.length
       ? analysis.mainTechnologies
       : project.languages;
     const frameworks = analysis?.frameworks?.length ? analysis.frameworks : project.frameworks;
+
+    const categoryLabel = formatCategory(project.projectType);
+    const stackSummary = Array.from(new Set([...technologies, ...frameworks])).join(', ');
+    const isShortTemplate =
+      cleanDescription.length < 140 || /^a new (?:flutter|react|node\.js|python) project\.?$/i.test(cleanDescription);
+
+    const expandedOverview = isShortTemplate
+      ? `${cleanDescription} Built as a ${categoryLabel} application${stackSummary ? ` powered by ${stackSummary}` : ''}, ${projectName} focuses on clean architecture, smooth user experience, and reliable cross-platform workflows.`
+      : cleanDescription;
+
+    const description =
+      options.customDescription?.trim() && !isShortTemplate
+        ? expandedOverview
+        : `${expandedOverview}\n\nWhy we built it: We wanted a dependable, well-structured ${categoryLabel} experience that stays fast, maintainable, and easy for users to navigate every day.`;
+
+    const problemStatement =
+      options.problemStatement?.trim() ||
+      `Building a modern ${categoryLabel} product like ${projectName} requires balancing clean architecture, responsive UX, and consistent delivery—without letting documentation or release updates fall behind.`;
 
     const hook = this.templates.buildHook(projectName, options.style, options.includeEmojis);
     const bullet = options.includeEmojis ? '✅ ' : '- ';
@@ -236,7 +245,15 @@ export class PostGenerationService {
       ...(hashtags.length > 0 ? ['', `${e ? '🏷️ ' : ''}${hashtags.join(' ')}`] : []),
     ];
 
-    const fullText = parts.join('\n').slice(0, LINKEDIN_MAX_CHARS);
+    let fullText = parts.join('\n').slice(0, LINKEDIN_MAX_CHARS);
+    if (fullText.length < 520) {
+      const extraNote = `\n\n${e ? '📈 ' : ''}Focused on clean engineering, modular design, and practical real-world usability in ${categoryLabel} development.`;
+      fullText = (
+        parts.slice(0, -1).join('\n') +
+        extraNote +
+        (hashtags.length > 0 ? `\n\n${e ? '🏷️ ' : ''}${hashtags.join(' ')}` : '')
+      ).slice(0, LINKEDIN_MAX_CHARS);
+    }
     const now = new Date().toISOString();
     const version: PostVersion = {
       versionId: crypto.randomUUID(),

@@ -25,6 +25,7 @@ export function AIModelSelector({
 }: AIModelSelectorProps): React.ReactElement {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showKey, setShowKey] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
 
   const activeProvider =
     AI_MODEL_CATALOG.find((p) => p.id === aiProvider) ?? AI_MODEL_CATALOG[0];
@@ -135,11 +136,13 @@ export function AIModelSelector({
               onClick={() => {
                 onSaveAiKey(activeProvider.id, apiKeyInput.trim());
                 setApiKeyInput('');
+                setJustSaved(true);
+                setTimeout(() => setJustSaved(false), 2500);
               }}
               className="inline-flex items-center gap-1 rounded-lg bg-purple hover:bg-purple/90 disabled:opacity-40 px-3 py-1.5 text-xs font-medium text-white"
             >
               <Check className="h-3.5 w-3.5" />
-              Save Key
+              {justSaved ? 'Saved!' : 'Save Key'}
             </button>
           </div>
 

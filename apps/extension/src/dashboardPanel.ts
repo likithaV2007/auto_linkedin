@@ -16,7 +16,11 @@ import {
   type ProjectMediaItem,
   type SecurityReport,
 } from '@dev2linkedin/shared-types';
-import { createAIProvider, ProjectAnalysisService } from '@dev2linkedin/ai-analysis';
+import {
+  createAIProvider,
+  ProjectAnalysisService,
+  verifyProviderApiKey,
+} from '@dev2linkedin/ai-analysis';
 import { validateWebviewMessage } from '@dev2linkedin/validation';
 import { scanWorkspace, validateMediaFile } from '@dev2linkedin/project-detection';
 import {
@@ -222,16 +226,21 @@ export class DashboardPanelManager implements vscode.Disposable {
             progress: this.loadingProgress,
           });
           try {
-            const captured = await autoCaptureProjectMedia(workspace.path, (percent, stageText) => {
-              this.loadingProgress = percent;
-              this.loadingStatusText = stageText;
-              this.postMessage({
-                type: 'extension:loading',
-                isLoading: true,
-                statusText: stageText,
-                progress: percent,
-              });
-            });
+            const selectedType = this.getSelectedProject()?.projectType;
+            const captured = await autoCaptureProjectMedia(
+              workspace.path,
+              (percent, stageText) => {
+                this.loadingProgress = percent;
+                this.loadingStatusText = stageText;
+                this.postMessage({
+                  type: 'extension:loading',
+                  isLoading: true,
+                  statusText: stageText,
+                  progress: percent,
+                });
+              },
+              selectedType,
+            );
             const nonCaptured = this.uploadedMedia.filter(
               (m) => !m.filePath.includes('dev2share-capture-'),
             );
@@ -267,7 +276,7 @@ export class DashboardPanelManager implements vscode.Disposable {
     projects: ProjectManifest[],
     workspaceName: string | null,
   ): ProjectManifest[] {
-    if (projects.length <= 1) return projects;
+    if (projects.length === 0) return projects;
 
     const rootProject = projects.find((p) => p.projectRootReference === '.') ?? projects[0];
     const allLanguages = Array.from(new Set(projects.flatMap((p) => p.languages)));
@@ -279,11 +288,20 @@ export class DashboardPanelManager implements vscode.Disposable {
     const stackParts = [...allFrameworks, ...allLanguages].filter(
       (s) => s && s.toLowerCase() !== 'monorepo',
     );
-    const stackText = stackParts.length > 0 ? ` powered by ${stackParts.join(', ')}` : '';
-    const summaryText = rootProject.readmeSummary || rootProject.description || '';
-    const brainstorm = summaryText
-      ? `${summaryText} (${displayName} is a ${rootProject.projectType} solution${stackText}.)`
-      : `${displayName} is a ${rootProject.projectType} solution${stackText}.`;
+    const stackText = stackParts.length > 0 ? stackParts.join(', ') : rootProject.projectType;
+    const rawSummary = (rootProject.readmeSummary || rootProject.description || '').trim();
+    const isStarter = /^a new (?:flutter|react|node\.js|python) project\.?$/i.test(rawSummary);
+    const baseSummary = isStarter ? '' : rawSummary;
+
+    let brainstorm = baseSummary
+      ? `${baseSummary} Built as a ${rootProject.projectType} solution powered by ${stackText}.`
+      : `${displayName} is a ${rootProject.projectType} application powered by ${stackText}.`;
+
+    if (brainstorm.length < 520) {
+      const topDeps = allDependencies.slice(0, 6).join(', ');
+      const depsNote = topDeps ? ` Key packages and modules include ${topDeps}.` : '';
+      brainstorm = `${brainstorm} Designed with a clean, modular architecture, ${displayName} focuses on responsive user workflows, reliable performance, and maintainable engineering practices across ${stackText}.${depsNote} Every component is structured for real-world usability, smooth iteration, and dependable cross-platform delivery so teams and users get a fast, consistent experience from development through release.`;
+    }
 
     return [
       {
@@ -540,12 +558,24 @@ export class DashboardPanelManager implements vscode.Disposable {
       this.postState();
       return;
     }
+
+    const check = await verifyProviderApiKey(provider, apiKey);
+    if (!check.valid) {
+      this.aiKeyConfigured = false;
+      this.postState();
+      const msg = `Dev2Share: Invalid ${provider} API key (${check.reason ?? 'verification failed'}). Please provide a valid key.`;
+      this.postMessage({ type: 'extension:error', message: msg });
+      void vscode.window.showErrorMessage(msg);
+      return;
+    }
+
     await this.context.secrets?.store(`dev2linkedin.aiKey.${provider}`, apiKey);
     this.aiProvider = provider;
     this.aiKeyConfigured = true;
+    this.cloudAiConsent = true;
     this.hasPromptedForAiKey = false;
     this.postState();
-    void vscode.window.showInformationMessage(`Dev2Share: Saved API key for ${provider} in SecretStorage.`);
+    void vscode.window.showInformationMessage(`Dev2Share: ${provider} API key verified and saved!`);
   }
 
   private async promptForApiKeyOnce(): Promise<void> {
@@ -646,7 +676,7 @@ export class DashboardPanelManager implements vscode.Disposable {
         ? `Attached ${mediaParts.join(' and ')} showcasing ${selected.projectName} in action.`
         : undefined;
 
-    const problemStatement = `Developers building ${selected.projectType} applications like ${selected.projectName} often spend significant manual effort documenting features, capturing visuals, and publishing consistent project updates.`;
+    const problemStatement = `Building ${selected.projectType === 'nodejs' ? 'Node.js' : selected.projectType} projects like ${selected.projectName} is rewarding, yet sharing regular updates often gets delayed by manual documentation, screenshots, and formatting.`;
 
     const draft = this.postGen.generateFromProject(
       selected,
@@ -754,7 +784,12 @@ export class DashboardPanelManager implements vscode.Disposable {
 
   private getMergedMedia(): ProjectMediaItem[] {
     const selected = this.getSelectedProject();
-    const detected = selected?.media ?? [];
+    const isMobile =
+      selected && ['flutter', 'dart', 'mobile-app'].includes(selected.projectType.toLowerCase());
+    let detected = (selected?.media ?? []).filter((m) => (!isMobile ? true : m.kind === 'logo'));
+    if (isMobile && detected.length > 1) {
+      detected = [detected[0]];
+    }
     return [...this.uploadedMedia, ...detected];
   }
 

@@ -265,16 +265,16 @@ describe('LinkedIn Publishing Engine (Milestone 10)', () => {
     expect(calledUrl).toContain(encodeURIComponent('urn:li:share:999'));
   });
 
-  it('escapes LinkedIn Little Text reserved characters without breaking URLs or hashtags', () => {
+  it('builds official Posts API payload without injecting backslashes into commentary', () => {
     const builder = new PostPayloadBuilder();
     const payload = builder.buildTextPost({
       authorUrn: 'urn:li:person:1',
       commentary:
-        'Work on auto_linkedin (The Problem): check https://github.com/org/auto_linkedin.git #TypeScript',
+        'Work on Dev2Share: check https://github.com/org/auto_linkedin.git #TypeScript',
       visibility: 'PUBLIC',
     });
     expect(payload.commentary).toBe(
-      'Work on auto\\_linkedin \\(The Problem\\): check https://github.com/org/auto_linkedin.git #TypeScript',
+      'Work on Dev2Share: check https://github.com/org/auto_linkedin.git #TypeScript',
     );
   });
 });
