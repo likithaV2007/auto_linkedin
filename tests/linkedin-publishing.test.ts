@@ -5,6 +5,7 @@ import {
   LinkedInPostsService,
   LinkedInVideosService,
   MemberAuthorResolver,
+  PostPayloadBuilder,
 } from '@dev2linkedin/linkedin-publishing';
 
 describe('LinkedIn Publishing Engine (Milestone 10)', () => {
@@ -262,5 +263,18 @@ describe('LinkedIn Publishing Engine (Milestone 10)', () => {
     await svc.deletePost({ accessToken: 'tok', postId: 'urn:li:share:999' });
     expect(calledMethod).toBe('DELETE');
     expect(calledUrl).toContain(encodeURIComponent('urn:li:share:999'));
+  });
+
+  it('builds official Posts API payload without injecting backslashes into commentary', () => {
+    const builder = new PostPayloadBuilder();
+    const payload = builder.buildTextPost({
+      authorUrn: 'urn:li:person:1',
+      commentary:
+        'Work on Dev2Share: check https://github.com/org/auto_linkedin.git #TypeScript',
+      visibility: 'PUBLIC',
+    });
+    expect(payload.commentary).toBe(
+      'Work on Dev2Share: check https://github.com/org/auto_linkedin.git #TypeScript',
+    );
   });
 });

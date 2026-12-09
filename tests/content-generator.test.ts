@@ -90,4 +90,29 @@ describe('LinkedIn Content Generator (Milestone 06)', () => {
     const requested = drafts.requestApproval(initial.draftId);
     expect(requested?.status).toBe('pending-approval');
   });
+
+  it('expands minimal Flutter mobile app descriptions past 500 characters', () => {
+    const gen = new PostGenerationService();
+    const flutterDraft = gen.generateFromProject(
+      {
+        ...sampleProject,
+        projectName: 'CholaCabsApp',
+        projectType: 'flutter',
+        languages: ['Dart'],
+        frameworks: ['Flutter'],
+        description: 'A new Flutter project.',
+        readmeSummary: 'A new Flutter project.',
+      },
+      {
+        style: 'professional-announcement',
+        tone: 'professional',
+        length: 'medium',
+        language: 'en',
+        includeHashtags: true,
+        includeEmojis: true,
+        technicalDetail: 'medium',
+      },
+    );
+    expect(flutterDraft.fullText.length).toBeGreaterThan(500);
+  });
 });

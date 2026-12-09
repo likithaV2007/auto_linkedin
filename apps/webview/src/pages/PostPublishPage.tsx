@@ -8,6 +8,7 @@ import {
   Edit3,
   ExternalLink,
   Hash,
+  Loader2,
   Plus,
   RefreshCw,
   Send,
@@ -402,13 +403,36 @@ export function PostPublishPage({
               </div>
             )}
 
+            {isPublishing && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border border-linkedin/40 bg-linkedin/10 p-3.5 space-y-2"
+              >
+                <div className="flex items-center gap-2.5 text-xs font-medium text-fg">
+                  <Loader2 className="h-4 w-4 text-linkedin animate-spin shrink-0" />
+                  <span>Publishing to LinkedIn...</span>
+                </div>
+                <p className="text-[11px] text-muted">
+                  Uploading selected media and submitting your post. Please wait until LinkedIn confirms.
+                </p>
+                <div className="h-1.5 w-full rounded-full bg-surface overflow-hidden">
+                  <div className="h-full w-2/3 rounded-full bg-linkedin animate-pulse" />
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
               disabled={!activeDraft || !linkedinConnected || isPublishing}
               onClick={() => setShowConfirm(true)}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-linkedin hover:bg-linkedinHover disabled:opacity-50 text-white text-xs font-semibold shadow-md shadow-linkedin/25 transition-colors"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-linkedin hover:bg-linkedinHover disabled:opacity-60 text-white text-xs font-semibold shadow-md shadow-linkedin/25 transition-colors"
             >
-              <LinkedInIcon className="h-4 w-4" />
+              {isPublishing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <LinkedInIcon className="h-4 w-4" />
+              )}
               {isPublishing ? 'Publishing to LinkedIn...' : 'Approve & Publish'}
             </button>
           </div>

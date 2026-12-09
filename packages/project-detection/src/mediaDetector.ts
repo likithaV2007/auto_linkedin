@@ -6,7 +6,7 @@ import { DEFAULT_IGNORED_DIRS, isSafePath, isSymlink } from './security';
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']);
 const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.m4v']);
-const LOGO_HINT_RE = /(?:logo|brand|app-icon|emblem)/i;
+const LOGO_HINT_RE = /(?:logo|brand|app-icon|appicon|ic_launcher|emblem)/i;
 const IGNORED_ICON_SVG_RE = /^(?:icon|favicon)\.svg$/i;
 const SECRET_FILE_RE = /(?:\.env|\.pem|\.key|\.p12|\.pfx|id_rsa|credentials|secrets)/i;
 
@@ -147,7 +147,7 @@ export async function detectProjectMedia(
   projectRoot: string,
   options: { maxDepth?: number; maxItems?: number } = {},
 ): Promise<ProjectMediaItem[]> {
-  const maxDepth = options.maxDepth ?? 3;
+  const maxDepth = options.maxDepth ?? 5;
   const maxItems = options.maxItems ?? 24;
   const resolvedRoot = path.resolve(projectRoot);
   const items: ProjectMediaItem[] = [];
@@ -188,7 +188,10 @@ export async function detectProjectMedia(
       seenHashes.add(check.sha256);
 
       if (IMAGE_EXTS.has(ext)) {
-        const isLogo = LOGO_HINT_RE.test(entry.name) || LOGO_HINT_RE.test(path.basename(currentDir));
+        const isLogo =
+          LOGO_HINT_RE.test(entry.name) ||
+          LOGO_HINT_RE.test(path.basename(currentDir)) ||
+          /mipmap-xxxhdpi|AppIcon\.appiconset/i.test(currentDir);
         items.push({
           id: makeMediaId(fullPath),
           name: entry.name,
@@ -216,7 +219,21 @@ export async function detectProjectMedia(
 
   const order = { logo: 0, image: 1, video: 2 };
   items.sort((a, b) => order[a.kind] - order[b.kind]);
-  return items;
+
+  // Deduplicate mobile/app launcher icon sets (e.g. AppIcon.appiconset/Icon-App-20x20, mipmap-*):
+  // If a custom logo/brand image exists, drop boilerplate OS icon-set variants; otherwise keep only 1.
+  const isOsIconSet = (p: string) => /AppIcon\.appiconset|mipmap-|Icon-App-/i.test(p);
+  const hasCustomLogo = items.some((i) => i.kind === 'logo' && !isOsIconSet(i.filePath));
+  if (hasCustomLogo) {
+    return items.filter((i) => !isOsIconSet(i.filePath));
+  }
+  let keptOsIcon = false;
+  return items.filter((i) => {
+    if (!isOsIconSet(i.filePath)) return true;
+    if (keptOsIcon) return false;
+    keptOsIcon = true;
+    return true;
+  });
 }
 
 /**

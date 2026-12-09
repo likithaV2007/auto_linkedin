@@ -184,7 +184,108 @@ export interface GitHubUploadManifest {
   blockedBySecurity: boolean;
 }
 
-export type AIProviderId = 'openai' | 'gemini';
+export type AIProviderId =
+  | 'gemini'
+  | 'groq'
+  | 'openrouter'
+  | 'huggingface'
+  | 'ollama'
+  | 'openai';
+
+export interface AIModelOption {
+  id: string;
+  label: string;
+  isFree: boolean;
+}
+
+export interface AIProviderCatalogEntry {
+  id: AIProviderId;
+  name: string;
+  badge: string;
+  requiresApiKey: boolean;
+  keyPortalUrl: string;
+  keyPlaceholder: string;
+  models: AIModelOption[];
+}
+
+export const AI_MODEL_CATALOG: AIProviderCatalogEntry[] = [
+  {
+    id: 'gemini',
+    name: 'Google Gemini',
+    badge: 'Free Tier',
+    requiresApiKey: true,
+    keyPortalUrl: 'https://aistudio.google.com/app/apikey',
+    keyPlaceholder: 'AIza...',
+    models: [
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Free, Recommended)', isFree: true },
+      { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Free, Fast)', isFree: true },
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Free Tier)', isFree: true },
+    ],
+  },
+  {
+    id: 'groq',
+    name: 'Groq',
+    badge: 'Free Tier · Ultra-Fast',
+    requiresApiKey: true,
+    keyPortalUrl: 'https://console.groq.com/keys',
+    keyPlaceholder: 'gsk_...',
+    models: [
+      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile (Free)', isFree: true },
+      { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant (Free, Fast)', isFree: true },
+      { id: 'mixtral-8x7b-32768', label: 'Mixtral 8x7B (Free)', isFree: true },
+    ],
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    badge: 'Free Models',
+    requiresApiKey: true,
+    keyPortalUrl: 'https://openrouter.ai/keys',
+    keyPlaceholder: 'sk-or-...',
+    models: [
+      { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B Instruct (:free)', isFree: true },
+      { id: 'qwen/qwen-2.5-coder-32b-instruct:free', label: 'Qwen 2.5 Coder 32B (:free)', isFree: true },
+      { id: 'google/gemma-3-27b-it:free', label: 'Gemma 3 27B (:free)', isFree: true },
+    ],
+  },
+  {
+    id: 'huggingface',
+    name: 'Hugging Face',
+    badge: 'Free Tier',
+    requiresApiKey: true,
+    keyPortalUrl: 'https://huggingface.co/settings/tokens',
+    keyPlaceholder: 'hf_...',
+    models: [
+      { id: 'Qwen/Qwen2.5-Coder-32B-Instruct', label: 'Qwen 2.5 Coder 32B (Free)', isFree: true },
+      { id: 'meta-llama/Llama-3.3-70B-Instruct', label: 'Llama 3.3 70B (Free)', isFree: true },
+    ],
+  },
+  {
+    id: 'ollama',
+    name: 'Ollama (Local / Private)',
+    badge: '100% Free · No Key',
+    requiresApiKey: false,
+    keyPortalUrl: 'https://ollama.com/download',
+    keyPlaceholder: 'No API key required',
+    models: [
+      { id: 'llama3.2', label: 'Llama 3.2 (Local Free)', isFree: true },
+      { id: 'qwen2.5-coder', label: 'Qwen 2.5 Coder (Local Free)', isFree: true },
+      { id: 'mistral', label: 'Mistral (Local Free)', isFree: true },
+    ],
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    badge: 'Paid / Credits',
+    requiresApiKey: true,
+    keyPortalUrl: 'https://platform.openai.com/api-keys',
+    keyPlaceholder: 'sk-...',
+    models: [
+      { id: 'gpt-4o-mini', label: 'GPT-4o Mini', isFree: false },
+      { id: 'gpt-4o', label: 'GPT-4o', isFree: false },
+    ],
+  },
+];
 
 export interface EvidenceClaim {
   claim: string;
@@ -334,6 +435,9 @@ export interface DashboardState {
   githubUploadManifest: GitHubUploadManifest | null;
   cloudAiConsent: boolean;
   aiProvider: AIProviderId;
+  aiModel: string;
+  aiKeyConfigured: boolean;
+  aiApiKey?: string;
   aiAnalysis: ProjectAnalysisResult | null;
   postDrafts: LinkedInPostDraft[];
   githubHistory: GitHubRepositoryRecord[];
@@ -366,6 +470,9 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:runSecurityScan' }
   | { type: 'webview:setCloudConsent'; granted: boolean }
   | { type: 'webview:setAiProvider'; provider: AIProviderId }
+  | { type: 'webview:setAiConfig'; provider: AIProviderId; model: string }
+  | { type: 'webview:saveAiKey'; provider: AIProviderId; apiKey: string }
+  | { type: 'webview:openAiKeyPortal'; provider: AIProviderId }
   | { type: 'webview:generatePost'; style: PostStyle; tone: 'professional' | 'storytelling' | 'technical' }
   | { type: 'webview:saveDraft'; draftId: string; fullText: string; hashtags: string[] }
   | { type: 'webview:requestPostApproval'; draftId: string }

@@ -12,6 +12,7 @@ import { TopHeader } from './components/layout/TopHeader';
 import { ProjectAnalysisPage } from './pages/ProjectAnalysisPage';
 import { PostPublishPage } from './pages/PostPublishPage';
 import { LinkedInAccountPage } from './pages/LinkedInAccountPage';
+import { AIModelSelector } from './components/AIModelSelector';
 
 const vscode = getVsCodeApi();
 
@@ -206,7 +207,27 @@ export function App(): React.ReactElement {
         )}
 
         {activeNav.id === 'project-analysis' && (
-          <ProjectAnalysisPage
+          <div className="space-y-5">
+            <AIModelSelector
+              aiProvider={state.aiProvider}
+              aiModel={state.aiModel}
+              aiKeyConfigured={state.aiKeyConfigured}
+              aiApiKey={state.aiApiKey}
+              cloudAiConsent={state.cloudAiConsent}
+              onChangeAiConfig={(provider, model) =>
+                vscode.postMessage({ type: 'webview:setAiConfig', provider, model })
+              }
+              onSaveAiKey={(provider, apiKey) =>
+                vscode.postMessage({ type: 'webview:saveAiKey', provider, apiKey })
+              }
+              onOpenKeyPortal={(provider) =>
+                vscode.postMessage({ type: 'webview:openAiKeyPortal', provider })
+              }
+              onToggleCloudConsent={(granted) =>
+                vscode.postMessage({ type: 'webview:setCloudConsent', granted })
+              }
+            />
+            <ProjectAnalysisPage
             workspace={state.workspace}
             projects={state.detectedProjects}
             selectedProject={selectedProject}
@@ -230,10 +251,31 @@ export function App(): React.ReactElement {
             onRemoveMedia={(mediaId) => vscode.postMessage({ type: 'webview:removeMedia', mediaId })}
             onAnalyseProject={() => vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' })}
           />
+          </div>
         )}
 
         {activeNav.id === 'post-studio' && (
-          <PostPublishPage
+          <div className="space-y-5">
+            <AIModelSelector
+              aiProvider={state.aiProvider}
+              aiModel={state.aiModel}
+              aiKeyConfigured={state.aiKeyConfigured}
+              aiApiKey={state.aiApiKey}
+              cloudAiConsent={state.cloudAiConsent}
+              onChangeAiConfig={(provider, model) =>
+                vscode.postMessage({ type: 'webview:setAiConfig', provider, model })
+              }
+              onSaveAiKey={(provider, apiKey) =>
+                vscode.postMessage({ type: 'webview:saveAiKey', provider, apiKey })
+              }
+              onOpenKeyPortal={(provider) =>
+                vscode.postMessage({ type: 'webview:openAiKeyPortal', provider })
+              }
+              onToggleCloudConsent={(granted) =>
+                vscode.postMessage({ type: 'webview:setCloudConsent', granted })
+              }
+            />
+            <PostPublishPage
             selectedProject={selectedProject}
             activeDraft={activeDraft}
             draftText={draftText}
@@ -270,6 +312,7 @@ export function App(): React.ReactElement {
             onPickMedia={(kind) => vscode.postMessage({ type: 'webview:pickMedia', kind })}
             onOpenAccount={() => navigate('linkedin-settings')}
           />
+          </div>
         )}
 
         {activeNav.id === 'linkedin-settings' && (
