@@ -127,15 +127,29 @@ describe('AI Project Analysis Engine (Milestone 05)', () => {
     expect((await service.analyse(ollama, baseManifest)).provider).toBe('ollama');
   });
 
-  it('verifies provider API keys and rejects invalid ones', async () => {
+  it('verifies API keys for all free and paid providers and rejects invalid ones', async () => {
     const okFetch = vi.fn(async () => new Response('{}', { status: 200 }));
-    const badFetch = vi.fn(async () => new Response('invalid', { status: 400 }));
+    const badFetch = vi.fn(async () => new Response('invalid', { status: 401 }));
 
-    expect(await verifyProviderApiKey('gemini', 'AIzaValid', okFetch as typeof fetch)).toEqual({
+    for (const provider of ['gemini', 'groq', 'openrouter', 'huggingface', 'openai'] as const) {
+      expect(await verifyProviderApiKey(provider, 'valid-key', okFetch as typeof fetch)).toEqual({
+        valid: true,
+      });
+      const badRes = await verifyProviderApiKey(provider, 'bad-key', badFetch as typeof fetch);
+      expect(badRes.valid).toBe(false);
+      expect(badRes.reason).toContain('401');
+    }
+
+    expect(await verifyProviderApiKey('ollama', '', okFetch as typeof fetch)).toEqual({
       valid: true,
     });
-    const badRes = await verifyProviderApiKey('gemini', 'AQ.InvalidKey', badFetch as typeof fetch);
-    expect(badRes.valid).toBe(false);
-    expect(badRes.reason).toContain('400');
+    const badOllama = await verifyProviderApiKey(
+      'ollama',
+      '',
+      vi.fn(async () => {
+        throw new Error('ECONNREFUSED');
+      }) as typeof fetch,
+    );
+    expect(badOllama.valid).toBe(false);
   });
 });
