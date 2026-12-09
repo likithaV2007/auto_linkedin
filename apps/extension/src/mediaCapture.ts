@@ -490,98 +490,174 @@ async function captureWebUrl(
       }
     };
 
-    if (tabCount > 1) {
-      // Extension / Tabbed SPA workflow: cover every tab, scroll area, and interactive step
-      await captureFrame('1/5 Project Analysis: Scans your project & checks for sensitive data', 3);
-      await cdp.send('Runtime.evaluate', {
-        expression: `window.scrollTo({ top: document.body.scrollHeight * 0.45, behavior: 'instant' });`,
-      });
-      await new Promise((r) => setTimeout(r, 250));
-      await captureFrame('1/5 Project Analysis: Detects technologies, highlights & readiness', 3);
-
-      // Click Edit if available
-      await cdp.send('Runtime.evaluate', {
-        expression: `(() => {
-          const editBtn = Array.from(document.querySelectorAll('button')).find(b => /edit/i.test(b.textContent || ''));
-          if (editBtn) editBtn.click();
-        })()`,
-      });
-      await new Promise((r) => setTimeout(r, 300));
-      await captureFrame('2/5 Customize & Media: Edit project details or choose screenshots/video', 3);
-
-      // Scroll to Media Gallery & Generate LinkedIn Post button, then click Generate LinkedIn Post
-      await cdp.send('Runtime.evaluate', { expression: `window.scrollTo({ top: document.body.scrollHeight * 0.85, behavior: 'instant' });` });
-      await new Promise((r) => setTimeout(r, 250));
-      await captureFrame('2/5 Media Gallery: Auto-captures screenshots & walkthrough video', 3);
-
-      await cdp.send('Runtime.evaluate', {
-        expression: `(() => {
-          const genBtn = Array.from(document.querySelectorAll('button')).find(b => /generate linkedin post/i.test(b.textContent || ''));
-          if (genBtn) genBtn.click();
-        })()`,
-      });
-      await new Promise((r) => setTimeout(r, 500));
-      await captureFrame('3/5 Post Studio: Generates clear, everyday-language LinkedIn updates', 4);
-
-      // Click Edit Preview on Preview & Publish to show live editing
-      await cdp.send('Runtime.evaluate', {
-        expression: `(() => {
-          const epBtn = Array.from(document.querySelectorAll('button')).find(b => /edit preview/i.test(b.textContent || ''));
-          if (epBtn) epBtn.click();
-        })()`,
-      });
-      await new Promise((r) => setTimeout(r, 350));
-      await captureFrame('4/5 Review & Edit: Full control to refine text before sharing', 3);
-
-      // Scroll down to Approve & Publish button
-      await cdp.send('Runtime.evaluate', { expression: `window.scrollTo({ top: document.body.scrollHeight * 0.65, behavior: 'instant' });` });
-      await new Promise((r) => setTimeout(r, 300));
-      await captureFrame('4/5 Explicit Approval: Nothing posts until you click Approve & Publish', 4);
-
-      // Visit remaining navigation tabs so every section of the extension is shown
-      for (let t = 2; t < Math.min(tabCount, 6); t++) {
-        const tabLabel = await cdp.send<{ result?: { value?: string } }>('Runtime.evaluate', {
+    const runSafeUiAction = async (script: string): Promise<string> => {
+      try {
+        const res = await cdp!.send<{ result?: { value?: string } }>('Runtime.evaluate', {
           returnByValue: true,
-          expression: `(() => {
-            const btns = Array.from(document.querySelectorAll('nav button, aside nav button, [role="tab"]'));
-            const b = btns[${t}];
-            if (!b) return '';
-            b.click();
-            window.scrollTo(0, 0);
-            return (b.textContent || '').trim();
-          })()`,
+          expression: script,
         });
+        return res.result?.value ?? '';
+      } catch {
+        return '';
+      }
+    };
+
+    if (tabCount > 1) {
+      // Extension / Tabbed SPA workflow: perform every real user action end-to-end
+      await captureFrame('1/6 Project Analysis: Inspecting detected project, tech stack & security', 3);
+
+      // Action: Click Analyse Project if visible (without triggering destructive actions)
+      const analyseClicked = await runSafeUiAction(`(() => {
+        const btn = Array.from(document.querySelectorAll('button')).find(b => !b.disabled && /analyse|analyze|scan/i.test(b.textContent || ''));
+        if (btn) { btn.scrollIntoView({ block: 'center' }); btn.click(); return 'clicked'; }
+        return '';
+      })()`);
+      if (analyseClicked) {
+        await new Promise((r) => setTimeout(r, 350));
+        await captureFrame('1/6 Action: Running Project Analysis & local security check', 3);
+      }
+
+      // Action: Click Edit and interact with form inputs if available
+      const editClicked = await runSafeUiAction(`(() => {
+        const editBtn = Array.from(document.querySelectorAll('button')).find(b => !b.disabled && /^\\s*edit\\b/i.test(b.textContent || ''));
+        if (editBtn) { editBtn.scrollIntoView({ block: 'center' }); editBtn.click(); return 'clicked'; }
+        return '';
+      })()`);
+      if (editClicked) {
+        await new Promise((r) => setTimeout(r, 300));
+        await captureFrame('2/6 Action: Editing project summary & team details', 3);
+      }
+
+      // Action: Toggle a media item in Media Gallery
+      const mediaToggled = await runSafeUiAction(`(() => {
+        const mediaBtn = Array.from(document.querySelectorAll('button')).find(b => !b.disabled && /select|deselect|photo|screenshot|video/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')));
+        if (mediaBtn) { mediaBtn.scrollIntoView({ block: 'center' }); mediaBtn.click(); return (mediaBtn.textContent || 'media').trim(); }
+        return '';
+      })()`);
+      if (mediaToggled) {
+        await new Promise((r) => setTimeout(r, 300));
+        await captureFrame('2/6 Action: Selecting photos or demo video in Media Gallery', 3);
+      }
+
+      // Action: Click Generate LinkedIn Post
+      await runSafeUiAction(`(() => {
+        const genBtn = Array.from(document.querySelectorAll('button')).find(b => !b.disabled && /generate linkedin post/i.test(b.textContent || ''));
+        if (genBtn) { genBtn.scrollIntoView({ block: 'center' }); genBtn.click(); }
+      })()`);
+      await new Promise((r) => setTimeout(r, 500));
+      await captureFrame('3/6 Action: Generating plain-language LinkedIn post', 4);
+
+      // Action: Switch Post Style / Tone dropdown to demonstrate dynamic style options
+      const styleChanged = await runSafeUiAction(`(() => {
+        const sel = document.querySelector('select');
+        if (sel && sel.options.length > 1) {
+          sel.scrollIntoView({ block: 'center' });
+          sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length;
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          return sel.options[sel.selectedIndex]?.text || 'style';
+        }
+        return '';
+      })()`);
+      if (styleChanged) {
+        await new Promise((r) => setTimeout(r, 350));
+        await captureFrame(`3/6 Action: Switching post style (${styleChanged})`, 3);
+      }
+
+      // Action: Click Edit Preview on Preview & Publish to show live editing
+      const previewEdited = await runSafeUiAction(`(() => {
+        const epBtn = Array.from(document.querySelectorAll('button')).find(b => !b.disabled && /edit preview/i.test(b.textContent || ''));
+        if (epBtn) { epBtn.scrollIntoView({ block: 'center' }); epBtn.click(); return 'clicked'; }
+        return '';
+      })()`);
+      if (previewEdited) {
+        await new Promise((r) => setTimeout(r, 350));
+        await captureFrame('4/6 Action: Editing live post preview before approval', 3);
+      }
+
+      // Focus on Approve & Publish button (without actually clicking publish)
+      await runSafeUiAction(`(() => {
+        const pubBtn = Array.from(document.querySelectorAll('button')).find(b => /approve & publish/i.test(b.textContent || ''));
+        if (pubBtn) pubBtn.scrollIntoView({ block: 'center' });
+      })()`);
+      await new Promise((r) => setTimeout(r, 300));
+      await captureFrame('5/6 Approval Gate: User reviews & approves before anything posts', 3);
+
+      // Visit remaining navigation tabs and interact with safe controls inside them
+      for (let t = 2; t < Math.min(tabCount, 6); t++) {
+        const label = await runSafeUiAction(`(() => {
+          const btns = Array.from(document.querySelectorAll('nav button, aside nav button, [role="tab"]'));
+          const b = btns[${t}];
+          if (!b) return '';
+          b.click();
+          window.scrollTo(0, 0);
+          return (b.textContent || '').trim();
+        })()`);
         await new Promise((r) => setTimeout(r, 400));
-        const label = tabLabel.result?.value || `Section ${t + 1}`;
-        await captureFrame(`5/5 ${label}: Manage account, settings & publishing history`, 3);
-        await cdp.send('Runtime.evaluate', {
-          expression: `window.scrollTo({ top: document.body.scrollHeight * 0.55, behavior: 'instant' });`,
-        });
-        await new Promise((r) => setTimeout(r, 250));
-        await captureFrame(`5/5 ${label}: Complete overview & activity records`, 2);
+        if (label) {
+          await captureFrame(`6/6 ${label}: Managing account connection & publishing history`, 3);
+        }
       }
     } else {
-      // Website / Web App: walk through hero, full-page sections, discovered sub-pages, and mobile view
-      await captureFrame('1/4 Website Overview: Landing page & main value proposition', 4);
-      const webScrollSteps = [
-        { ratio: 0.22, caption: '2/4 Features & Sections: Core capabilities & highlights' },
-        { ratio: 0.45, caption: '2/4 Interactive Content: Detailed workflow & user experience' },
-        { ratio: 0.7, caption: '2/4 Details & Resources: Supporting sections across the page' },
-        { ratio: 0.95, caption: '2/4 Footer & Actions: Links, contact & next steps' },
-      ];
-      for (const step of webScrollSteps) {
-        await cdp.send('Runtime.evaluate', {
-          expression: `window.scrollTo({ top: document.body.scrollHeight * ${step.ratio}, behavior: 'instant' });`,
-        });
-        await new Promise((r) => setTimeout(r, 250));
-        await captureFrame(step.caption, 4);
+      // Website / Web App: perform real interactive actions (tabs, buttons, filters, dropdowns, inputs, accordions, pages)
+      await captureFrame('1/5 Website Home: Initial view & primary actions', 3);
+
+      // Discover and execute safe interactive controls on the page
+      const actionCountRaw = await runSafeUiAction(`(() => {
+        window.__dev2shareActions = Array.from(document.querySelectorAll(
+          '[role="tab"], nav button, button:not([disabled]), summary, [role="switch"], select, input[type="search"], input[type="text"]'
+        )).filter(el => {
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) return false;
+          const txt = ((el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '')).trim();
+          return !/delete|remove|logout|sign out|disconnect|publish|pay|checkout|reset/i.test(txt);
+        }).slice(0, 10);
+        return String(window.__dev2shareActions.length);
+      })()`);
+      const actionCount = Number(actionCountRaw || '0');
+
+      for (let idx = 0; idx < actionCount; idx++) {
+        const actionDesc = await runSafeUiAction(`(() => {
+          const el = (window.__dev2shareActions || [])[${idx}];
+          if (!el) return '';
+          el.scrollIntoView({ block: 'center', behavior: 'instant' });
+          const tag = el.tagName.toLowerCase();
+          const label = ((el.textContent || '') || el.getAttribute('aria-label') || el.getAttribute('placeholder') || tag).replace(/\\s+/g, ' ').trim().slice(0, 42);
+          if (tag === 'select' && el.options && el.options.length > 1) {
+            el.selectedIndex = (el.selectedIndex + 1) % el.options.length;
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return 'Changed option: ' + (el.options[el.selectedIndex]?.text || label);
+          }
+          if (tag === 'input') {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+            if (setter) setter.call(el, el.value || 'Demo');
+            else el.value = el.value || 'Demo';
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return 'Entered input: ' + label;
+          }
+          el.click();
+          return 'Clicked: ' + (label || 'Control');
+        })()`);
+        if (actionDesc) {
+          await new Promise((r) => setTimeout(r, 400));
+          await captureFrame(`Action ${idx + 1}: ${actionDesc}`, 3);
+
+          // If a modal/dialog opened, close it cleanly after capturing
+          await runSafeUiAction(`(() => {
+            const dlg = document.querySelector('[role="dialog"], dialog[open], .modal');
+            if (!dlg) return;
+            const closeBtn = Array.from(dlg.querySelectorAll('button')).find(b => /close|cancel|ok|×/i.test((b.textContent || '') + ' ' + (b.getAttribute('aria-label') || '')));
+            if (closeBtn) closeBtn.click();
+          })()`);
+        }
       }
 
+      // Also include captured sub-pages / routes & mobile responsive view
       for (let idx = 0; idx < videoFrames.length; idx++) {
         const cap =
           idx === videoFrames.length - 1 && screenshotPaths.some((p) => p.includes('Mobile'))
-            ? '4/4 Responsive Design: Works cleanly on mobile & desktop screens'
-            : `3/4 Page Walkthrough (${idx + 1}/${videoFrames.length}): Exploring all site pages`;
+            ? 'Responsive View: Mobile layout verification'
+            : `Page Action (${idx + 1}/${videoFrames.length}): Navigating site routes`;
         for (let r = 0; r < 3; r++) {
           interactiveFrames.push({ data: videoFrames[idx], caption: cap, isPng: true });
         }
@@ -593,23 +669,20 @@ async function captureWebUrl(
       ...interactiveFrames,
       ...videoFrames.map((data, i) => ({
         data,
-        caption: `Walkthrough View ${i + 1}: Complete overview of features & pages`,
+        caption: `Feature View ${i + 1}: Interactive state & workflow overview`,
         isPng: true,
       })),
     ];
-    const scrollSteps = [0, 0.25, 0.5, 0.75, 0.95];
-    let stepIdx = 0;
+    let padIdx = 0;
+    while (fallbackPool.length < 48 && interactiveFrames.length > 0) {
+      fallbackPool.push(interactiveFrames[padIdx % interactiveFrames.length]);
+      padIdx++;
+    }
     while (fallbackPool.length < 48) {
-      const ratio = scrollSteps[stepIdx % scrollSteps.length];
-      stepIdx++;
-      await cdp.send('Runtime.evaluate', {
-        expression: `window.scrollTo({ top: document.body.scrollHeight * ${ratio}, behavior: 'instant' });`,
-      });
-      await new Promise((r) => setTimeout(r, 150));
       const frame = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 78 });
       fallbackPool.push({
         data: frame.data,
-        caption: 'Complete Walkthrough: Exploring every section from top to bottom',
+        caption: 'Complete Walkthrough: Interactive workflow verification',
       });
     }
     const finalFrames = fallbackPool.slice(0, 52);
