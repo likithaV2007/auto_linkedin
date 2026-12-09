@@ -5,6 +5,8 @@ import * as http from 'node:http';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { ProjectMediaItem } from '@dev2linkedin/shared-types';
+import { collectProjectContext } from '@dev2linkedin/project-detection';
+import { RedactionEngine } from '@dev2linkedin/security-scanner';
 
 const COMMON_DEV_PORTS = [5173, 3000, 5174, 4173, 4200, 8080, 8000, 8081, 8888, 9000, 4321, 1234];
 
@@ -453,10 +455,20 @@ async function captureWebUrl(
   url: string,
   outDir: string,
   onProgress?: (percent: number, stageText: string) => void,
-): Promise<{ screenshotPaths: string[]; videoPath?: string }> {
+  options: {
+    staticRoutes?: string[];
+    maxPages?: number;
+    skipVideo?: boolean;
+  } = {},
+): Promise<{
+  screenshotPaths: string[];
+  capturedPages: Array<{ filePath: string; pageUrl: string; pageTitle: string }>;
+  inaccessibleRoutes: Array<{ route: string; reason: string }>;
+  videoPath?: string;
+}> {
   const browserPath = findBrowserExecutable();
   if (!browserPath || typeof WebSocket === 'undefined') {
-    return { screenshotPaths: [] };
+    return { screenshotPaths: [], capturedPages: [], inaccessibleRoutes: [] };
   }
 
   const profileDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dev2share-cdp-'));
@@ -476,6 +488,8 @@ async function captureWebUrl(
 
   let cdp: SimpleCdpClient | null = null;
   const screenshotPaths: string[] = [];
+  const capturedPages: Array<{ filePath: string; pageUrl: string; pageTitle: string }> = [];
+  const inaccessibleRoutes: Array<{ route: string; reason: string }> = [];
 
   try {
     const debugPort = await new Promise<number>((resolve, reject) => {
@@ -501,11 +515,11 @@ async function captureWebUrl(
     }>;
     const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
     if (!pageTarget?.webSocketDebuggerUrl) {
-      return { screenshotPaths: [] };
+      return { screenshotPaths: [], capturedPages: [], inaccessibleRoutes: [] };
     }
 
     cdp = await SimpleCdpClient.connect(pageTarget.webSocketDebuggerUrl);
-    onProgress?.(35, 'Loading project UI for screenshot capture...');
+    onProgress?.(60, 'Loading rendered application for capture...');
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Page.navigate', { url });
@@ -520,12 +534,13 @@ async function captureWebUrl(
       })()`,
     });
     if (loadCheck.result?.value) {
-      return { screenshotPaths: [] };
+      inaccessibleRoutes.push({ route: url, reason: 'Failed to connect or render initial URL' });
+      return { screenshotPaths: [], capturedPages: [], inaccessibleRoutes };
     }
 
-    onProgress?.(45, 'Capturing project screenshots...');
+    onProgress?.(68, 'Discovering accessible pages and routes...');
 
-    const MAX_SCREENSHOTS = 8;
+    const MAX_SCREENSHOTS = options.maxPages ?? 10;
     const videoFrames: string[] = [];
     const usedNames = new Set<string>();
     const makeSafeName = (raw: string, fallback: string): string => {
@@ -540,9 +555,18 @@ async function captureWebUrl(
       return name;
     };
 
+    const AUTH_OR_RESTRICTED_RE = /\/(?:login|signin|sign-in|signup|register|admin|oauth|callback|logout|reset-password)\b/i;
+
     // 1. Discover initial page title/tab name, same-origin routes, and SPA nav/tab buttons
     const discovered = await cdp.send<{
-      result?: { value?: { firstTabLabel: string; links: Array<{ url: string; label: string }>; tabCount: number } };
+      result?: {
+        value?: {
+          firstTabLabel: string;
+          pageTitle: string;
+          links: Array<{ url: string; label: string }>;
+          tabCount: number;
+        };
+      };
     }>('Runtime.evaluate', {
       returnByValue: true,
       expression: `(() => {
@@ -565,37 +589,118 @@ async function captureWebUrl(
         }
         const tabButtons = Array.from(document.querySelectorAll('nav button, aside nav button, [role="tab"]'));
         const firstTabLabel = (tabButtons[0]?.textContent || '').trim() || document.title || 'Home Page';
-        return { firstTabLabel, links: links.slice(0, 7), tabCount: tabButtons.length };
+        return { firstTabLabel, pageTitle: document.title || firstTabLabel, links, tabCount: tabButtons.length };
       })()`,
     });
 
     const firstLabel = discovered.result?.value?.firstTabLabel || 'Home Page';
-    const routeLinks = discovered.result?.value?.links ?? [];
+    const firstTitle = discovered.result?.value?.pageTitle || firstLabel;
+    const domLinks = discovered.result?.value?.links ?? [];
     const tabCount = discovered.result?.value?.tabCount ?? 0;
 
-    // 2. Capture landing/home page
-    const heroShot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    // Merge static route discoveries with DOM links cleanly without duplicates
+    const baseOrigin = new URL(url).origin;
+    const seenPathnames = new Set<string>([new URL(url).pathname]);
+    const routeLinks: Array<{ url: string; label: string }> = [];
+
+    for (const link of domLinks) {
+      try {
+        const parsed = new URL(link.url);
+        if (AUTH_OR_RESTRICTED_RE.test(parsed.pathname)) {
+          inaccessibleRoutes.push({ route: parsed.pathname, reason: 'Skipped restricted/auth route' });
+          continue;
+        }
+        if (!seenPathnames.has(parsed.pathname)) {
+          seenPathnames.add(parsed.pathname);
+          routeLinks.push(link);
+        }
+      } catch {
+        // ignore invalid link
+      }
+    }
+
+    for (const staticRoute of options.staticRoutes ?? []) {
+      const normalizedPath = staticRoute.startsWith('/') ? staticRoute : `/${staticRoute}`;
+      if (seenPathnames.has(normalizedPath)) continue;
+      if (AUTH_OR_RESTRICTED_RE.test(normalizedPath)) {
+        inaccessibleRoutes.push({ route: normalizedPath, reason: 'Skipped restricted/auth route' });
+        continue;
+      }
+      seenPathnames.add(normalizedPath);
+      const label = normalizedPath.replace(/^\/+|\/+$/g, '').replace(/[/_-]+/g, ' ') || 'Home Page';
+      routeLinks.push({ url: `${baseOrigin}${normalizedPath}`, label });
+    }
+
+    // 2. Capture landing/home page (full-page when scrollable)
+    const heroShot = await cdp.send<{ data: string }>('Page.captureScreenshot', {
+      format: 'png',
+      captureBeyondViewport: true,
+    });
     const heroPath = path.join(outDir, makeSafeName(routeLinks.length > 0 ? 'Home Page' : firstLabel, 'Home Page'));
     await fs.writeFile(heroPath, Buffer.from(heroShot.data, 'base64'));
     screenshotPaths.push(heroPath);
+    capturedPages.push({ filePath: heroPath, pageUrl: url, pageTitle: firstTitle });
     videoFrames.push(heroShot.data);
 
     if (routeLinks.length > 0) {
       for (let i = 0; i < routeLinks.length && screenshotPaths.length < MAX_SCREENSHOTS; i++) {
         const route = routeLinks[i];
+        try {
+          const checkRes = await fetch(route.url, { redirect: 'manual', signal: AbortSignal.timeout(4000) });
+          if (checkRes.status >= 400 || checkRes.status === 401 || checkRes.status === 403) {
+            inaccessibleRoutes.push({ route: route.url, reason: `HTTP ${checkRes.status}` });
+            continue;
+          }
+          if (checkRes.status >= 300 && checkRes.status < 400) {
+            const loc = checkRes.headers.get('location') ?? '';
+            if (AUTH_OR_RESTRICTED_RE.test(loc)) {
+              inaccessibleRoutes.push({ route: route.url, reason: 'Redirects to authentication page' });
+              continue;
+            }
+          }
+        } catch (err) {
+          inaccessibleRoutes.push({
+            route: route.url,
+            reason: err instanceof Error ? err.message : 'Request failed',
+          });
+          continue;
+        }
+
         await cdp.send('Page.navigate', { url: route.url });
-        await new Promise((r) => setTimeout(r, 1000));
-        const routeErr = await cdp.send<{ result?: { value?: boolean } }>('Runtime.evaluate', {
+        await new Promise((r) => setTimeout(r, 1100));
+        const routeStatus = await cdp.send<{
+          result?: { value?: { blocked: boolean; title: string; finalUrl: string } };
+        }>('Runtime.evaluate', {
           returnByValue: true,
-          expression: `window.location.href.startsWith('chrome-error://')`,
+          expression: `(() => {
+            const href = window.location.href || '';
+            const txt = (document.body?.innerText || '').trim();
+            const is404 = /\\b(?:404|page not found|cannot get|unauthorized|access denied)\\b/i.test(document.title + ' ' + txt.slice(0, 300));
+            return {
+              blocked: href.startsWith('chrome-error://') || is404,
+              title: document.title || '${route.label.replace(/'/g, '')}',
+              finalUrl: href
+            };
+          })()`,
         });
-        if (routeErr.result?.value) continue;
-        const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+        if (routeStatus.result?.value?.blocked) {
+          inaccessibleRoutes.push({ route: route.url, reason: 'Route returned 404/error or blocked state' });
+          continue;
+        }
+        const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', {
+          format: 'png',
+          captureBeyondViewport: true,
+        });
         const shotPath = path.join(outDir, makeSafeName(route.label, `Page ${screenshotPaths.length + 1}`));
         await fs.writeFile(shotPath, Buffer.from(shot.data, 'base64'));
         screenshotPaths.push(shotPath);
+        capturedPages.push({
+          filePath: shotPath,
+          pageUrl: routeStatus.result?.value?.finalUrl || route.url,
+          pageTitle: routeStatus.result?.value?.title || route.label,
+        });
         videoFrames.push(shot.data);
-        onProgress?.(Math.min(72, 48 + i * 5), `Captured ${path.basename(shotPath)}...`);
+        onProgress?.(Math.min(78, 70 + i * 2), `Captured ${path.basename(shotPath)}...`);
       }
     } else if (tabCount > 1) {
       for (let i = 1; i < tabCount && screenshotPaths.length < MAX_SCREENSHOTS; i++) {
@@ -611,14 +716,13 @@ async function captureWebUrl(
         });
         await new Promise((r) => setTimeout(r, 700));
         const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
-        const shotPath = path.join(
-          outDir,
-          makeSafeName(labelRes.result?.value || `View ${i + 1}`, `View ${i + 1}`),
-        );
+        const label = labelRes.result?.value || `View ${i + 1}`;
+        const shotPath = path.join(outDir, makeSafeName(label, `View ${i + 1}`));
         await fs.writeFile(shotPath, Buffer.from(shot.data, 'base64'));
         screenshotPaths.push(shotPath);
+        capturedPages.push({ filePath: shotPath, pageUrl: url, pageTitle: label });
         videoFrames.push(shot.data);
-        onProgress?.(Math.min(72, 48 + i * 8), `Captured ${path.basename(shotPath)}...`);
+        onProgress?.(Math.min(78, 70 + i * 3), `Captured ${path.basename(shotPath)}...`);
       }
     }
 
@@ -632,6 +736,7 @@ async function captureWebUrl(
       const scrollPath = path.join(outDir, makeSafeName('Scrolled View', 'Scrolled View'));
       await fs.writeFile(scrollPath, Buffer.from(scrollShot.data, 'base64'));
       screenshotPaths.push(scrollPath);
+      capturedPages.push({ filePath: scrollPath, pageUrl: url, pageTitle: `${firstTitle} (Scrolled)` });
       videoFrames.push(scrollShot.data);
 
       await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -646,11 +751,16 @@ async function captureWebUrl(
       const mobilePath = path.join(outDir, makeSafeName('Mobile View', 'Mobile View'));
       await fs.writeFile(mobilePath, Buffer.from(mobileShot.data, 'base64'));
       screenshotPaths.push(mobilePath);
+      capturedPages.push({ filePath: mobilePath, pageUrl: url, pageTitle: `${firstTitle} (Mobile)` });
       await cdp.send('Emulation.clearDeviceMetricsOverride');
     }
 
+    if (options.skipVideo) {
+      return { screenshotPaths, capturedPages, inaccessibleRoutes };
+    }
+
     // Record full-process interactive walkthrough (~24s: 48 frames x 500ms)
-    onProgress?.(78, 'Recording full-process walkthrough demo video...');
+    onProgress?.(82, 'Recording full-process action walkthrough video...');
     await cdp.send('Page.navigate', { url });
     await new Promise((r) => setTimeout(r, 900));
 
@@ -915,9 +1025,9 @@ async function captureWebUrl(
       onProgress?.(92, 'Finalizing Media Gallery assets...');
     }
 
-    return { screenshotPaths, videoPath };
+    return { screenshotPaths, capturedPages, inaccessibleRoutes, videoPath };
   } catch {
-    return { screenshotPaths };
+    return { screenshotPaths, capturedPages, inaccessibleRoutes };
   } finally {
     cdp?.close();
     try {
@@ -929,61 +1039,410 @@ async function captureWebUrl(
   }
 }
 
-async function captureDesktopScreenshotWindows(outDir: string, fileName: string): Promise<string | undefined> {
-  if (process.platform !== 'win32') return undefined;
-  const targetPath = path.join(outDir, fileName);
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-$bmp.Save('${targetPath.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Png)
-$g.Dispose()
-$bmp.Dispose()
-`.trim();
+export type MediaStrategyKind = 'mobile' | 'backend' | 'website' | 'fullstack' | 'unknown';
 
-  return new Promise((resolve) => {
-    childProcess.execFile(
-      'powershell',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      { timeout: 4000 },
-      (err) => {
-        resolve(!err && existsSync(targetPath) ? targetPath : undefined);
-      },
+export function classifyMediaStrategy(projectType?: string): MediaStrategyKind {
+  const t = (projectType ?? '').toLowerCase();
+  if (['flutter', 'dart', 'mobile-app', 'android', 'ios', 'react-native'].includes(t)) {
+    return 'mobile';
+  }
+  if (t === 'fullstack') {
+    return 'fullstack';
+  }
+  if (['website', 'react', 'nextjs', 'vue', 'nuxt', 'angular', 'svelte', 'astro', 'vscode-extension'].includes(t)) {
+    return 'website';
+  }
+  if (
+    [
+      'nodejs',
+      'express',
+      'nestjs',
+      'python',
+      'fastapi',
+      'django',
+      'flask',
+      'java',
+      'spring-boot',
+      'php',
+      'laravel',
+      'go',
+      'csharp',
+      'dotnet',
+      'rust',
+    ].includes(t)
+  ) {
+    return 'backend';
+  }
+  return 'unknown';
+}
+
+export async function discoverStaticWebsiteRoutes(workspacePath: string): Promise<string[]> {
+  const resolvedRoot = path.resolve(workspacePath);
+  const routes = new Set<string>(['/']);
+
+  async function walkRoutes(dir: string, baseRoute: string, mode: 'next-app' | 'pages', depth: number): Promise<void> {
+    if (depth > 4 || routes.size >= 25) return;
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith('_') || entry.name === 'api' || entry.name.startsWith('[')) continue;
+        const segment = entry.name.startsWith('(') && entry.name.endsWith(')') ? '' : `/${entry.name}`;
+        await walkRoutes(path.join(dir, entry.name), `${baseRoute}${segment}`, mode, depth + 1);
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name);
+        if (!['.tsx', '.jsx', '.ts', '.js', '.astro', '.svelte', '.vue'].includes(ext)) continue;
+        const name = path.basename(entry.name, ext);
+        if (mode === 'next-app') {
+          if (name === 'page') {
+            routes.add(baseRoute || '/');
+          }
+        } else {
+          if (name.startsWith('_') || name.startsWith('[') || name === '404' || name === '500') continue;
+          const r = name === 'index' ? baseRoute || '/' : `${baseRoute}/${name}`;
+          routes.add(r.replace(/\/+/g, '/'));
+        }
+      }
+    }
+  }
+
+  for (const appDir of ['app', 'src/app']) {
+    await walkRoutes(path.join(resolvedRoot, appDir), '', 'next-app', 0);
+  }
+  for (const pagesDir of ['pages', 'src/pages']) {
+    await walkRoutes(path.join(resolvedRoot, pagesDir), '', 'pages', 0);
+  }
+
+  // Check router definitions in src/App.* or src/routes* or sitemap.xml
+  for (const rel of ['src/App.tsx', 'src/App.jsx', 'src/routes.ts', 'src/router.ts', 'src/router/index.ts']) {
+    try {
+      const content = await fs.readFile(path.join(resolvedRoot, rel), 'utf8');
+      for (const m of content.matchAll(/\bpath\s*[:=]\s*['"](\/[a-zA-Z0-9/_-]*)['"]/g)) {
+        if (m[1] && !m[1].includes(':')) routes.add(m[1]);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const sitemap of ['public/sitemap.xml', 'sitemap.xml']) {
+    try {
+      const xml = await fs.readFile(path.join(resolvedRoot, sitemap), 'utf8');
+      for (const m of xml.matchAll(/<loc>https?:\/\/[^/<]+(\/[^<]*)<\/loc>/gi)) {
+        if (m[1]) routes.add(m[1]);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return Array.from(routes);
+}
+
+const BACKEND_SENSITIVE_CONTENT_RE =
+  /(?:AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|BEGIN [A-Z ]*PRIVATE KEY|client_secret\s*[:=]\s*['"][^'"]+['"]|password\s*[:=]\s*['"][^'"]+['"])/i;
+
+export interface BackendCodeSnippet {
+  filePath: string;
+  label: string;
+  code: string;
+}
+
+export async function selectBackendCodeSnippets(
+  workspacePath: string,
+  maxSnippets = 3,
+): Promise<BackendCodeSnippet[]> {
+  const ctx = await collectProjectContext(workspacePath, { maxFiles: 18, maxExcerptChars: 4000 });
+  const redactor = new RedactionEngine();
+  const preferredCategories = new Set(['route', 'service', 'model', 'entrypoint']);
+
+  const picked: BackendCodeSnippet[] = [];
+  for (const ex of ctx.excerpts) {
+    if (picked.length >= maxSnippets) break;
+    if (!preferredCategories.has(ex.category)) continue;
+    if (/\.(?:json|md|yaml|yml|toml)$/i.test(ex.filePath)) continue;
+
+    const redacted = redactor.redactText(ex.excerpt);
+    const lines = redacted
+      .split(/\r?\n/)
+      .filter((line) => !BACKEND_SENSITIVE_CONTENT_RE.test(line));
+
+    // Focus around first meaningful symbol / route / class / function definition
+    let startIdx = lines.findIndex((l) =>
+      /(?:@app\.|router\.|app\.(?:get|post|put|delete)|export\s+(?:class|async\s+function|function)|class\s+\w+|def\s+\w+|func\s+\w+|@RestController|Route::)/i.test(
+        l,
+      ),
     );
-  });
+    if (startIdx < 0) startIdx = 0;
+    const concise = lines.slice(startIdx, startIdx + 24).join('\n').trim();
+    if (concise.length < 30) continue;
+
+    const categoryLabel =
+      ex.category === 'route'
+        ? 'API Route'
+        : ex.category === 'service'
+          ? 'Service Logic'
+          : ex.category === 'model'
+            ? 'Data Model'
+            : 'Entry Point';
+
+    picked.push({
+      filePath: ex.filePath,
+      label: categoryLabel,
+      code: concise,
+    });
+  }
+  return picked;
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function highlightCodeLine(line: string): string {
+  const esc = escapeHtml(line);
+  return esc
+    .replace(
+      /\b(import|from|export|async|await|return|const|let|var|function|class|interface|type|public|private|readonly|if|else|for|while|try|catch|def|return|from|as|struct|func|package|using|namespace|new)\b/g,
+      '<span style="color:#c084fc;">$1</span>',
+    )
+    .replace(/(&quot;[^&]*&quot;|&#39;[^&]*&#39;|'[^']*')/g, '<span style="color:#34d399;">$1</span>')
+    .replace(/(\/\/.*$|#.*$)/g, '<span style="color:#64748b;font-style:italic;">$1</span>');
+}
+
+function buildCodeCardHtml(snippet: BackendCodeSnippet, projectName: string): string {
+  const numberedLines = snippet.code
+    .split('\n')
+    .map(
+      (line, idx) =>
+        `<div style="display:flex;gap:16px;"><span style="color:#475569;user-select:none;min-width:26px;text-align:right;">${idx + 1}</span><span style="color:#e2e8f0;white-space:pre;">${highlightCodeLine(line)}</span></div>`,
+    )
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>${escapeHtml(snippet.filePath)}</title></head>
+<body style="margin:0;width:1280px;height:720px;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at top left,#1e1b4b,#0b0d14 65%);color:#e5e7eb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <div style="width:1100px;background:#111827;border:1px solid #334155;border-radius:16px;overflow:hidden;box-shadow:0 28px 70px rgba(0,0,0,0.6);">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 20px;background:#1e293b;border-bottom:1px solid #334155;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="width:11px;height:11px;border-radius:50%;background:#ef4444;display:inline-block;"></span>
+        <span style="width:11px;height:11px;border-radius:50%;background:#f59e0b;display:inline-block;"></span>
+        <span style="width:11px;height:11px;border-radius:50%;background:#10b981;display:inline-block;"></span>
+        <span style="margin-left:10px;font-size:13px;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(snippet.filePath)}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span style="font-size:11px;color:#38bdf8;background:rgba(56,189,248,0.15);border:1px solid rgba(56,189,248,0.35);padding:3px 10px;border-radius:999px;">${escapeHtml(snippet.label)}</span>
+        <span style="font-size:11px;color:#c4b5fd;background:rgba(139,92,246,0.18);padding:3px 10px;border-radius:999px;">${escapeHtml(projectName)}</span>
+      </div>
+    </div>
+    <div style="padding:20px 24px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13.5px;line-height:1.62;overflow:hidden;">${numberedLines}</div>
+  </div>
+</body>
+</html>`;
+}
+
+export async function renderBackendCodeVisuals(
+  workspacePath: string,
+  outDir: string,
+  onProgress?: (percent: number, stageText: string) => void,
+): Promise<ProjectMediaItem[]> {
+  const snippets = await selectBackendCodeSnippets(workspacePath, 3);
+  if (snippets.length === 0) return [];
+
+  const backendDir = path.join(outDir, 'project-media', 'backend');
+  await fs.mkdir(backendDir, { recursive: true });
+  const projectName = path.basename(workspacePath);
+  const items: ProjectMediaItem[] = [];
+
+  onProgress?.(68, 'Rendering syntax-highlighted backend code visuals...');
+
+  const browserPath = findBrowserExecutable();
+  if (browserPath && typeof WebSocket !== 'undefined') {
+    const profileDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dev2share-code-'));
+    const server = http.createServer((req, res) => {
+      const idx = Number((req.url ?? '/0').replace(/\D+/g, '')) || 0;
+      const snip = snippets[Math.min(idx, snippets.length - 1)];
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(buildCodeCardHtml(snip, projectName));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    const port = addr && typeof addr !== 'string' ? addr.port : 0;
+
+    const proc = childProcess.spawn(
+      browserPath,
+      [
+        '--headless=new',
+        '--disable-gpu',
+        '--no-sandbox',
+        '--remote-debugging-port=0',
+        '--window-size=1280,720',
+        `--user-data-dir=${profileDir}`,
+        'about:blank',
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+
+    let cdp: SimpleCdpClient | null = null;
+    try {
+      const debugPort = await new Promise<number>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Browser timeout')), 6000);
+        let buf = '';
+        proc.stderr.on('data', (chunk) => {
+          buf += String(chunk);
+          const match = buf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//);
+          if (match) {
+            clearTimeout(timer);
+            resolve(Number(match[1]));
+          }
+        });
+      });
+      const targets = (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()) as Array<{
+        type: string;
+        webSocketDebuggerUrl?: string;
+      }>;
+      const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+      if (pageTarget?.webSocketDebuggerUrl && port > 0) {
+        cdp = await SimpleCdpClient.connect(pageTarget.webSocketDebuggerUrl);
+        await cdp.send('Page.enable');
+        for (let i = 0; i < snippets.length; i++) {
+          await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/${i}` });
+          await new Promise((r) => setTimeout(r, 350));
+          const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+          const cleanName = snippets[i].filePath.replace(/[\\/]+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '');
+          const outPath = path.join(backendDir, `code-${i + 1}-${cleanName}.png`);
+          await fs.writeFile(outPath, Buffer.from(shot.data, 'base64'));
+          items.push({
+            id: crypto.createHash('sha1').update(`code:${outPath}`).digest('hex').slice(0, 12),
+            name: `${snippets[i].label}: ${path.basename(snippets[i].filePath)}`,
+            kind: 'image',
+            source: 'uploaded',
+            filePath: outPath,
+            previewUri: '',
+            selected: true,
+            pageTitle: `${snippets[i].label} — ${snippets[i].filePath}`,
+            captureStatus: 'code-visual',
+          });
+        }
+      }
+    } catch {
+      // fall through to SVG fallback below if headless capture failed
+    } finally {
+      cdp?.close();
+      server.close();
+      try {
+        proc.kill();
+      } catch {
+        // ignore
+      }
+      await fs.rm(profileDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  // Fallback for headless environments without Chromium/Edge: emit clean SVG code visual cards
+  if (items.length === 0) {
+    for (let i = 0; i < snippets.length; i++) {
+      const snip = snippets[i];
+      const svgLines = snip.code
+        .split('\n')
+        .slice(0, 22)
+        .map(
+          (line, lIdx) =>
+            `<text x="36" y="${96 + lIdx * 24}" fill="#e2e8f0" font-family="monospace" font-size="14">${escapeHtml(line.slice(0, 105))}</text>`,
+        )
+        .join('\n');
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680">
+  <rect width="1200" height="680" rx="16" fill="#0f172a"/>
+  <rect x="20" y="20" width="1160" height="640" rx="14" fill="#111827" stroke="#334155"/>
+  <text x="40" y="58" fill="#c4b5fd" font-family="sans-serif" font-size="16" font-weight="bold">${escapeHtml(snip.label)}: ${escapeHtml(snip.filePath)}</text>
+  ${svgLines}
+</svg>`;
+      const cleanName = snip.filePath.replace(/[\\/]+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '');
+      const outPath = path.join(backendDir, `code-${i + 1}-${cleanName}.svg`);
+      await fs.writeFile(outPath, svg, 'utf8');
+      items.push({
+        id: crypto.createHash('sha1').update(`code:${outPath}`).digest('hex').slice(0, 12),
+        name: `${snip.label}: ${path.basename(snip.filePath)}`,
+        kind: 'image',
+        source: 'uploaded',
+        filePath: outPath,
+        previewUri: '',
+        selected: true,
+        pageTitle: `${snip.label} — ${snip.filePath}`,
+        captureStatus: 'code-visual',
+      });
+    }
+  }
+
+  return items;
 }
 
 async function startTemporaryWebsiteDevServer(
   workspacePath: string,
   onProgress?: (percent: number, stageText: string) => void,
+  onRequestInstallDependencies?: (packageManager: string) => Promise<boolean>,
 ): Promise<{ url: string; close: () => void } | null> {
   const pkgPath = path.join(workspacePath, 'package.json');
-  if (!existsSync(pkgPath)) return null;
+  let command: string | null = null;
+  let args: string[] = [];
 
-  let scriptName: 'dev' | 'start' | null = null;
-  try {
-    const pkg = JSON.parse(await fs.readFile(pkgPath, 'utf8')) as {
-      scripts?: Record<string, string>;
-    };
-    if (pkg.scripts?.dev) scriptName = 'dev';
-    else if (pkg.scripts?.start) scriptName = 'start';
-  } catch {
-    return null;
+  if (existsSync(pkgPath)) {
+    let scriptName: 'dev' | 'start' | 'preview' | null = null;
+    try {
+      const pkg = JSON.parse(await fs.readFile(pkgPath, 'utf8')) as {
+        scripts?: Record<string, string>;
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      if (pkg.scripts?.dev) scriptName = 'dev';
+      else if (pkg.scripts?.start) scriptName = 'start';
+      else if (pkg.scripts?.preview) scriptName = 'preview';
+    } catch {
+      return null;
+    }
+    if (!scriptName) return null;
+
+    const pm = existsSync(path.join(workspacePath, 'pnpm-lock.yaml'))
+      ? 'pnpm'
+      : existsSync(path.join(workspacePath, 'yarn.lock'))
+        ? 'yarn'
+        : 'npm';
+
+    // Check dependencies before trying to boot server; ask user permission before installing
+    if (!existsSync(path.join(workspacePath, 'node_modules'))) {
+      if (!onRequestInstallDependencies) {
+        return null;
+      }
+      const approved = await onRequestInstallDependencies(pm);
+      if (!approved) {
+        return null;
+      }
+      onProgress?.(46, `Installing website dependencies with ${pm}...`);
+      const installOk = await new Promise<boolean>((resolve) => {
+        const inst = childProcess.spawn(pm, ['install'], { cwd: workspacePath, stdio: 'ignore' });
+        inst.once('exit', (code) => resolve(code === 0));
+        inst.once('error', () => resolve(false));
+      });
+      if (!installOk) return null;
+    }
+
+    command = pm;
+    args = ['run', scriptName];
+    onProgress?.(50, `Starting ${pm} run ${scriptName} on localhost...`);
+  } else if (existsSync(path.join(workspacePath, 'manage.py'))) {
+    command = 'python';
+    args = ['manage.py', 'runserver', '127.0.0.1:8000'];
+    onProgress?.(50, 'Starting Django development server on localhost...');
   }
-  if (!scriptName) return null;
 
-  const pm = existsSync(path.join(workspacePath, 'pnpm-lock.yaml'))
-    ? 'pnpm'
-    : existsSync(path.join(workspacePath, 'yarn.lock'))
-      ? 'yarn'
-      : 'npm';
+  if (!command) return null;
 
-  onProgress?.(32, `Starting ${pm} run ${scriptName} on localhost...`);
-
-  const proc = childProcess.spawn(pm, ['run', scriptName], {
+  const proc = childProcess.spawn(command, args, {
     cwd: workspacePath,
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -1008,21 +1467,21 @@ async function startTemporaryWebsiteDevServer(
   let detectedUrl: string | null = null;
   const onOutput = (chunk: Buffer) => {
     const text = chunk.toString('utf8');
-    const match = text.match(/https?:\/\/(?:localhost|127\.0\.0\.1):\d{2,5}\/?/i);
+    const match = text.match(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d{2,5}\/?/i);
     if (match?.[0]) {
-      detectedUrl = match[0];
+      detectedUrl = match[0].replace('0.0.0.0', '127.0.0.1');
     }
   };
   proc.stdout?.on('data', onOutput);
   proc.stderr?.on('data', onOutput);
 
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 25_000;
   while (Date.now() < deadline) {
     if (proc.exitCode !== null) break;
     if (detectedUrl) {
       try {
-        const res = await fetch(detectedUrl, { signal: AbortSignal.timeout(500) });
-        if (res.ok) {
+        const res = await fetch(detectedUrl, { signal: AbortSignal.timeout(700) });
+        if (res.status < 500) {
           return { url: detectedUrl, close: killTree };
         }
       } catch {
@@ -1040,92 +1499,155 @@ async function startTemporaryWebsiteDevServer(
   return null;
 }
 
-/**
- * Automatically captures multiple screenshots and a 10-second demo video for websites/extensions.
- */
-export async function autoCaptureProjectMedia(
+export interface AutoCaptureDetailedResult {
+  items: ProjectMediaItem[];
+  inaccessibleRoutes: Array<{ route: string; reason: string }>;
+  warnings: string[];
+}
+
+export async function autoCaptureProjectMediaDetailed(
   workspacePath: string,
-  onProgress?: (percent: number, stageText: string) => void,
-  projectType?: string,
-): Promise<ProjectMediaItem[]> {
-  // Mobile apps should use only the detected app logo, not auto-captured web/card screenshots.
-  if (projectType && ['flutter', 'dart', 'mobile-app'].includes(projectType.toLowerCase())) {
-    return [];
+  options: {
+    onProgress?: (percent: number, stageText: string) => void;
+    projectType?: string;
+    maxPages?: number;
+    skipVideo?: boolean;
+    onRequestInstallDependencies?: (packageManager: string) => Promise<boolean>;
+  } = {},
+): Promise<AutoCaptureDetailedResult> {
+  const strategy = classifyMediaStrategy(options.projectType);
+  const warnings: string[] = [];
+  const inaccessibleRoutes: Array<{ route: string; reason: string }> = [];
+
+  // Mobile apps use only the detected app logo, never auto-captured screenshots.
+  if (strategy === 'mobile') {
+    return { items: [], inaccessibleRoutes: [], warnings: [] };
   }
+
+  // Unknown project type: do not invent screenshots or fake visuals.
+  if (strategy === 'unknown') {
+    warnings.push('Unknown project type: automatic screenshot capture skipped.');
+    return { items: [], inaccessibleRoutes: [], warnings };
+  }
+
   const outDir = path.join(
     os.tmpdir(),
     `dev2share-capture-${crypto.createHash('sha1').update(workspacePath).digest('hex').slice(0, 10)}`,
   );
-  await fs.mkdir(outDir, { recursive: true });
+  const websiteDir = path.join(outDir, 'project-media', 'website');
+  await fs.mkdir(websiteDir, { recursive: true });
 
   const captured: ProjectMediaItem[] = [];
   let staticServer: { url: string; close: () => void } | null = null;
-  const isWebsiteProject =
-    projectType &&
-    ['website', 'react', 'nextjs', 'vue', 'angular'].includes(projectType.toLowerCase());
 
   try {
-    const runningUrl = await probeRunningDevServer();
-    let targetUrl = runningUrl;
-    if (!targetUrl && isWebsiteProject) {
-      staticServer = await startTemporaryWebsiteDevServer(workspacePath, onProgress);
-      targetUrl = staticServer?.url ?? null;
-    }
-    if (!targetUrl) {
-      staticServer = await startStaticPreviewServer(workspacePath);
-      targetUrl = staticServer?.url ?? null;
-    }
-
-    if (targetUrl) {
-      let { screenshotPaths, videoPath } = await captureWebUrl(targetUrl, outDir, onProgress);
-      if (screenshotPaths.length === 0) {
-        staticServer?.close();
-        staticServer = await startStaticPreviewServer(workspacePath);
-        if (staticServer?.url && staticServer.url !== targetUrl) {
-          ({ screenshotPaths, videoPath } = await captureWebUrl(staticServer.url, outDir, onProgress));
-        }
+    // 1. Website / Full-stack / Extension UI strategy
+    if (strategy === 'website' || strategy === 'fullstack') {
+      const staticRoutes = await discoverStaticWebsiteRoutes(workspacePath);
+      const runningUrl = await probeRunningDevServer();
+      let targetUrl = runningUrl;
+      if (!targetUrl) {
+        staticServer = await startTemporaryWebsiteDevServer(
+          workspacePath,
+          options.onProgress,
+          options.onRequestInstallDependencies,
+        );
+        targetUrl = staticServer?.url ?? null;
       }
-      for (const shotPath of screenshotPaths) {
-        if (existsSync(shotPath)) {
+      if (!targetUrl) {
+        staticServer = await startStaticPreviewServer(workspacePath);
+        targetUrl = staticServer?.url ?? null;
+      }
+
+      if (targetUrl) {
+        let capture = await captureWebUrl(targetUrl, websiteDir, options.onProgress, {
+          staticRoutes,
+          maxPages: options.maxPages ?? 10,
+          skipVideo: options.skipVideo,
+        });
+        if (capture.screenshotPaths.length === 0) {
+          staticServer?.close();
+          staticServer = await startStaticPreviewServer(workspacePath);
+          if (staticServer?.url && staticServer.url !== targetUrl) {
+            capture = await captureWebUrl(staticServer.url, websiteDir, options.onProgress, {
+              staticRoutes,
+              maxPages: options.maxPages ?? 10,
+              skipVideo: options.skipVideo,
+            });
+          }
+        }
+
+        inaccessibleRoutes.push(...capture.inaccessibleRoutes);
+        const pageMetaByPath = new Map(capture.capturedPages.map((p) => [p.filePath, p]));
+
+        for (const shotPath of capture.screenshotPaths) {
+          if (existsSync(shotPath)) {
+            const meta = pageMetaByPath.get(shotPath);
+            captured.push({
+              id: crypto.createHash('sha1').update(`captured:${shotPath}`).digest('hex').slice(0, 12),
+              name: path.basename(shotPath),
+              kind: 'image',
+              source: 'uploaded',
+              filePath: shotPath,
+              previewUri: '',
+              selected: true,
+              pageUrl: meta?.pageUrl,
+              pageTitle: meta?.pageTitle,
+              captureStatus: 'captured',
+            });
+          }
+        }
+        if (capture.videoPath && existsSync(capture.videoPath)) {
           captured.push({
-            id: crypto.createHash('sha1').update(`captured:${shotPath}`).digest('hex').slice(0, 12),
-            name: path.basename(shotPath),
-            kind: 'image',
+            id: crypto.createHash('sha1').update(`captured:${capture.videoPath}`).digest('hex').slice(0, 12),
+            name: path.basename(capture.videoPath),
+            kind: 'video',
             source: 'uploaded',
-            filePath: shotPath,
+            filePath: capture.videoPath,
             previewUri: '',
-            selected: true,
+            selected: capture.screenshotPaths.length === 0,
+            captureStatus: 'captured',
           });
         }
+      } else {
+        warnings.push('Website development server or built HTML could not be started automatically.');
       }
-      if (videoPath && existsSync(videoPath)) {
-        captured.push({
-          id: crypto.createHash('sha1').update(`captured:${videoPath}`).digest('hex').slice(0, 12),
-          name: path.basename(videoPath),
-          kind: 'video',
-          source: 'uploaded',
-          filePath: videoPath,
-          previewUri: '',
-          selected: screenshotPaths.length === 0,
-        });
-      }
-    } else {
-      const ideShot = await captureDesktopScreenshotWindows(outDir, 'ide-screenshot.png');
-      if (ideShot) {
-        captured.push({
-          id: crypto.createHash('sha1').update(`captured:${ideShot}`).digest('hex').slice(0, 12),
-          name: path.basename(ideShot),
-          kind: 'image',
-          source: 'uploaded',
-          filePath: ideShot,
-          previewUri: '',
-          selected: true,
-        });
+    }
+
+    // 2. Backend & Full-stack code visual strategy (syntax-highlighted non-sensitive code cards)
+    if (strategy === 'backend' || strategy === 'fullstack') {
+      const codeVisuals = await renderBackendCodeVisuals(workspacePath, outDir, options.onProgress);
+      if (codeVisuals.length > 0) {
+        // Keep screenshots selected first for fullstack if already captured, otherwise select backend code visuals
+        const hasWebsiteImages = captured.some((m) => m.kind === 'image');
+        for (const visual of codeVisuals) {
+          captured.push({
+            ...visual,
+            selected: !hasWebsiteImages,
+          });
+        }
+      } else if (strategy === 'backend') {
+        warnings.push('No non-sensitive representative backend code files were found for visual capture.');
       }
     }
   } finally {
     staticServer?.close();
   }
 
-  return captured;
+  return { items: captured, inaccessibleRoutes, warnings };
+}
+
+/**
+ * Automatically captures project visuals using the project-type-aware strategy.
+ */
+export async function autoCaptureProjectMedia(
+  workspacePath: string,
+  onProgress?: (percent: number, stageText: string) => void,
+  projectType?: string,
+): Promise<ProjectMediaItem[]> {
+  const res = await autoCaptureProjectMediaDetailed(workspacePath, {
+    onProgress,
+    projectType,
+  });
+  return res.items;
 }

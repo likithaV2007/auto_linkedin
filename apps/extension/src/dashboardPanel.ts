@@ -22,7 +22,7 @@ import {
   verifyProviderApiKey,
 } from '@dev2linkedin/ai-analysis';
 import { validateWebviewMessage } from '@dev2linkedin/validation';
-import { scanWorkspace, validateMediaFile } from '@dev2linkedin/project-detection';
+import { collectProjectContext, scanWorkspace, validateMediaFile } from '@dev2linkedin/project-detection';
 import {
   LoopbackOAuthServer,
   MemberIdentityService,
@@ -55,7 +55,7 @@ import {
 } from '@dev2linkedin/approval-orchestrator';
 import type { CompletionEngine } from '@dev2linkedin/completion-engine';
 import { detectWorkspaceInfo } from './workspace';
-import { autoCaptureProjectMedia } from './mediaCapture';
+import { autoCaptureProjectMediaDetailed } from './mediaCapture';
 import { IdeCompatibilityAdapter } from './ideAdapter';
 import type { ExtensionLogger } from './logger';
 
@@ -74,6 +74,8 @@ export class DashboardPanelManager implements vscode.Disposable {
   private aiApiKey = '';
   private hasPromptedForAiKey = false;
   private aiAnalysis: ProjectAnalysisResult | null = null;
+  private aiAnalysisError: string | null = null;
+  private inaccessibleRoutes: Array<{ route: string; reason: string }> = [];
   private readonly aiAnalysisService = new ProjectAnalysisService();
   private linkedinAccessToken: string | null = null;
   private linkedinMemberName: string | null = null;
@@ -181,7 +183,20 @@ export class DashboardPanelManager implements vscode.Disposable {
 
     if (options.autoCapture) {
       this.aiAnalysis = null;
+      this.aiAnalysisError = null;
+      this.inaccessibleRoutes = [];
     }
+
+    const emitProgress = (percent: number, stageText: string) => {
+      this.loadingProgress = percent;
+      this.loadingStatusText = stageText;
+      this.postMessage({
+        type: 'extension:loading',
+        isLoading: true,
+        statusText: stageText,
+        progress: percent,
+      });
+    };
 
     const run = async (): Promise<ProjectManifest[]> => {
       const workspace = detectWorkspaceInfo();
@@ -194,17 +209,11 @@ export class DashboardPanelManager implements vscode.Disposable {
       }
 
       this.isAnalysing = true;
-      this.loadingProgress = 10;
-      this.loadingStatusText = 'Scanning project files, logo, and tech stack...';
-      this.postMessage({
-        type: 'extension:loading',
-        isLoading: true,
-        statusText: this.loadingStatusText,
-        progress: this.loadingProgress,
-      });
+      emitProgress(10, 'Detecting project...');
 
       try {
         const trusted = vscode.workspace.isTrusted ?? true;
+        emitProgress(18, 'Identifying project type...');
         const rawProjects = await scanWorkspace(workspace.path, workspace.name ?? 'workspace', {
           trusted,
         });
@@ -216,69 +225,53 @@ export class DashboardPanelManager implements vscode.Disposable {
           this.selectedProjectId = this.detectedProjects[0].projectId;
         }
 
-        this.loadingProgress = 25;
-        this.loadingStatusText = 'Running AI analysis on project files & architecture...';
-        this.postMessage({
-          type: 'extension:loading',
-          isLoading: true,
-          statusText: this.loadingStatusText,
-          progress: this.loadingProgress,
-        });
-
         const selectedProj = this.getSelectedProject();
         if (selectedProj) {
-          const aiResult = await this.runAiProjectAnalysis(selectedProj, workspace.path);
+          emitProgress(26, 'Scanning source files & security boundaries...');
+          const aiResult = await this.runAiProjectAnalysis(selectedProj, workspace.path, emitProgress);
           if (!aiResult.ok) {
+            this.aiAnalysisError = aiResult.error ?? 'AI analysis failed.';
             if (!this.aiKeyConfigured && options.autoCapture) {
               void this.promptForApiKeyOnce();
             } else if (aiResult.error && options.autoCapture) {
               void vscode.window.showWarningMessage(`Dev2Share AI analysis failed: ${aiResult.error}`);
             }
+          } else {
+            this.aiAnalysisError = null;
           }
         }
 
         if (options.autoCapture) {
-          this.loadingProgress = 30;
-          this.loadingStatusText = 'Capturing multi-page screenshots and 10s demo video...';
-          this.postMessage({
-            type: 'extension:loading',
-            isLoading: true,
-            statusText: this.loadingStatusText,
-            progress: this.loadingProgress,
-          });
+          emitProgress(58, 'Preparing project media...');
           try {
             const selectedType = this.getSelectedProject()?.projectType;
-            const captured = await autoCaptureProjectMedia(
-              workspace.path,
-              (percent, stageText) => {
-                this.loadingProgress = percent;
-                this.loadingStatusText = stageText;
-                this.postMessage({
-                  type: 'extension:loading',
-                  isLoading: true,
-                  statusText: stageText,
-                  progress: percent,
-                });
+            const captureRes = await autoCaptureProjectMediaDetailed(workspace.path, {
+              onProgress: (percent, stageText) => emitProgress(percent, stageText),
+              projectType: selectedType,
+              maxPages: 10,
+              onRequestInstallDependencies: async (pm) => {
+                const choice = await vscode.window.showInformationMessage(
+                  `Dev2Share: Dependencies (node_modules) are missing for this website. Run "${pm} install" to start and capture its pages?`,
+                  { modal: true },
+                  'Install Dependencies',
+                );
+                return choice === 'Install Dependencies';
               },
-              selectedType,
-            );
+            });
+            this.inaccessibleRoutes = captureRes.inaccessibleRoutes;
             const nonCaptured = this.uploadedMedia.filter(
               (m) => !m.filePath.includes('dev2share-capture-'),
             );
-            this.uploadedMedia = [...captured, ...nonCaptured];
+            this.uploadedMedia = [...captureRes.items, ...nonCaptured];
           } catch (err) {
             this.logger.warn('Auto media capture skipped', err);
           }
         }
 
-        this.loadingProgress = 100;
-        this.loadingStatusText = 'Media Gallery ready!';
-        this.postMessage({
-          type: 'extension:loading',
-          isLoading: true,
-          statusText: this.loadingStatusText,
-          progress: 100,
-        });
+        emitProgress(
+          100,
+          this.aiAnalysisError ? 'Media ready (AI analysis needs attention)' : 'Analysis completed!',
+        );
       } finally {
         this.isAnalysing = false;
         this.loadingProgress = 0;
@@ -306,6 +299,15 @@ export class DashboardPanelManager implements vscode.Disposable {
     const allMedia = projects.flatMap((p) => p.media ?? []);
 
     const displayName = workspaceName || rootProject.projectName;
+    const webTypes = new Set(['react', 'nextjs', 'vue', 'nuxt', 'angular', 'svelte', 'astro', 'website']);
+    const backendTypes = new Set(['nodejs', 'express', 'nestjs', 'fastapi', 'django', 'flask', 'python', 'spring-boot', 'java', 'laravel', 'php', 'go', 'csharp', 'rust']);
+    const hasWeb = projects.some((p) => webTypes.has(p.projectType.toLowerCase()));
+    const hasBackend = projects.some((p) => backendTypes.has(p.projectType.toLowerCase()));
+    const resolvedType =
+      rootProject.projectType === 'nodejs' && hasWeb && hasBackend
+        ? 'fullstack'
+        : rootProject.projectType;
+
     const rawSummary = (rootProject.readmeSummary || rootProject.description || '').trim();
     const isStarter = /^a new (?:flutter|react|node\.js|python) project\.?$/i.test(rawSummary);
     const brainstorm = isStarter ? '' : rawSummary;
@@ -314,6 +316,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       {
         ...rootProject,
         projectName: displayName,
+        projectType: resolvedType,
         languages: allLanguages,
         frameworks: allFrameworks,
         dependencies: allDependencies,
@@ -624,37 +627,40 @@ export class DashboardPanelManager implements vscode.Disposable {
     workspacePath: string,
   ): Promise<Array<{ filePath: string; excerpt: string }>> {
     const redactor = new RedactionEngine();
-    const candidates = [
-      'package.json',
-      'pubspec.yaml',
-      'pyproject.toml',
-      'README.md',
-      'lib/main.dart',
-      'src/index.ts',
-      'src/App.tsx',
-      'app.py',
-      'main.py',
+    const ctx = await collectProjectContext(workspacePath, {
+      maxFiles: 11,
+      maxExcerptChars: 1500,
+      maxTotalChars: 16_000,
+      redact: (txt) => redactor.redactText(txt),
+    });
+
+    const summaryOverview = [
+      `Folders: ${ctx.folders.join(', ') || 'root'}`,
+      `Entry Points: ${ctx.entryPoints.join(', ') || 'none detected'}`,
+      `Routes / UI Pages: ${ctx.routesAndPages.join(', ') || 'none detected'}`,
+      `Models / Services: ${ctx.modelsAndServices.join(', ') || 'none detected'}`,
+      `Detected Integrations: ${ctx.integrations.join(', ') || 'none detected'}`,
+      `Deployment Files: ${ctx.deploymentFiles.join(', ') || 'none'}`,
+      `Test Files: ${ctx.testFiles.length}`,
+    ].join('\n');
+
+    return [
+      { filePath: '__project_structure__', excerpt: summaryOverview },
+      ...ctx.excerpts.map((e) => ({ filePath: e.filePath, excerpt: e.excerpt })),
     ];
-    const excerpts: Array<{ filePath: string; excerpt: string }> = [];
-    for (const rel of candidates) {
-      if (excerpts.length >= 3) break;
-      try {
-        const content = await fs.readFile(path.join(workspacePath, rel), 'utf8');
-        excerpts.push({ filePath: rel, excerpt: redactor.redactText(content).slice(0, 1200) });
-      } catch {
-        // file not present
-      }
-    }
-    return excerpts;
   }
 
   private async runAiProjectAnalysis(
     project: ProjectManifest,
     workspacePath: string,
+    emitProgress?: (percent: number, stageText: string) => void,
   ): Promise<{ ok: boolean; error?: string }> {
     await this.syncAiKeyStatus();
-    const manifest = buildSanitizedProjectManifest(project, true);
+    emitProgress?.(34, 'Building project context from source code...');
     const excerpts = await this.collectSafeExcerpts(workspacePath);
+    if (excerpts.length <= 1 && !project.readmeSummary && project.dependencies.length === 0) {
+      return { ok: false, error: 'Project context could not be collected from the workspace.' };
+    }
 
     const candidates: Array<{ providerId: AIProviderId; model: string; apiKey: string }> = [];
     const addCandidate = async (providerId: AIProviderId, model: string) => {
@@ -675,19 +681,46 @@ export class DashboardPanelManager implements vscode.Disposable {
       await addCandidate(entry.id, entry.models[0]?.id ?? '');
     }
 
+    if (candidates.length === 0) {
+      return {
+        ok: false,
+        error: this.cloudAiConsent
+          ? 'No valid AI provider API key configured (and Ollama is not selected).'
+          : 'Cloud AI consent is disabled. Enable consent and save an AI API key to run real analysis.',
+      };
+    }
+
     let lastError: string | undefined;
     for (let i = 0; i < candidates.length; i++) {
       const cand = candidates[i];
+      const manifest = buildSanitizedProjectManifest(
+        project,
+        cand.providerId === 'ollama' ? true : this.cloudAiConsent,
+      );
       try {
+        emitProgress?.(44, `Analysing architecture & features via ${cand.providerId}...`);
         const provider = createAIProvider(cand.providerId, cand.apiKey, cand.model);
         const result = await this.aiAnalysisService.analyse(provider, manifest, excerpts);
+        emitProgress?.(54, 'Validating AI response against source evidence...');
         this.aiAnalysis = result;
 
-        const featureLines = result.features.map((f) => `- ${f.claim}`).join('\n');
+        const workflowLines = result.userWorkflow?.length
+          ? `How it works:\n${result.userWorkflow.map((w, idx) => `${idx + 1}. ${w}`).join('\n')}`
+          : '';
+        const featureLines = result.features
+          .map((f) => `- ${f.claim} [${f.confidence ?? 'Confirmed'} • ${f.evidenceSource}]`)
+          .join('\n');
+        const limitationLines = result.limitations?.length
+          ? `Limitations / Open Items:\n${result.limitations.map((l) => `- ${l}`).join('\n')}`
+          : '';
+
         const aiSummary = [
-          result.description,
-          result.architecture ? `Architecture: ${result.architecture}` : '',
-          featureLines ? `Key Features:\n${featureLines}` : '',
+          result.executiveSummary || result.description,
+          result.problemSolved ? `Problem it solves: ${result.problemSolved}` : '',
+          workflowLines,
+          result.architecture ? `How it's structured: ${result.architecture}` : '',
+          featureLines ? `Verified Features:\n${featureLines}` : '',
+          limitationLines,
         ]
           .filter(Boolean)
           .join('\n\n');
@@ -708,7 +741,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       }
     }
 
-    return { ok: false, error: lastError };
+    return { ok: false, error: lastError ?? 'AI analysis failed.' };
   }
 
   private async handleGeneratePost(
@@ -736,40 +769,56 @@ export class DashboardPanelManager implements vscode.Disposable {
     }
 
     const customDesc =
-      aiSucceeded && this.aiAnalysis?.description
-        ? this.aiAnalysis.description
+      aiSucceeded && (this.aiAnalysis?.executiveSummary || this.aiAnalysis?.description)
+        ? this.aiAnalysis.executiveSummary || this.aiAnalysis.description
         : selected.brainstorm || selected.readmeSummary || selected.description || '';
     const selectedMedia = this.getMergedMedia().filter((m) => m.selected);
     const hasImages = selectedMedia.some((m) => m.kind === 'image' || m.kind === 'logo');
     const hasVideo = selectedMedia.some((m) => m.kind === 'video');
     const mediaParts: string[] = [];
-    if (hasImages) mediaParts.push('project screenshots');
+    if (hasImages) mediaParts.push('project visuals');
     if (hasVideo) mediaParts.push('a full-process walkthrough demo video');
     const attachedMediaSummary =
       mediaParts.length > 0
         ? `Attached ${mediaParts.join(' and ')} showcasing ${selected.projectName} in action.`
         : undefined;
 
-    const problemStatement = `Building ${selected.projectType === 'nodejs' ? 'Node.js' : selected.projectType} projects like ${selected.projectName} is rewarding, yet sharing regular updates often gets delayed by manual documentation, screenshots, and formatting.`;
+    const genOptions: import('@dev2linkedin/shared-types').PostGenerationOptions = {
+      style,
+      tone,
+      length: 'medium',
+      language: 'en',
+      includeHashtags: true,
+      includeEmojis: true,
+      technicalDetail: tone === 'technical' ? 'high' : 'medium',
+      customDescription: customDesc,
+      problemStatement: aiSucceeded ? this.aiAnalysis?.problemSolved : undefined,
+      developedBy: selected.developedBy,
+      teamCrew: selected.teamCrew,
+      attachedMediaSummary,
+    };
 
-    const draft = this.postGen.generateFromProject(
-      selected,
-      {
-        style,
-        tone,
-        length: 'medium',
-        language: 'en',
-        includeHashtags: true,
-        includeEmojis: true,
-        technicalDetail: 'medium',
-        customDescription: customDesc,
-        problemStatement,
-        developedBy: selected.developedBy,
-        teamCrew: selected.teamCrew,
-        attachedMediaSummary,
-      },
-      this.aiAnalysis,
-    );
+    let draft: import('@dev2linkedin/shared-types').LinkedInPostDraft | null = null;
+    const canUseAiWriter =
+      this.aiProvider === 'ollama' || (this.cloudAiConsent && Boolean(this.aiApiKey));
+
+    if (canUseAiWriter) {
+      try {
+        const provider = createAIProvider(this.aiProvider, this.aiApiKey, this.aiModel);
+        draft = await this.postGen.generateWithAiProvider(
+          provider,
+          selected,
+          genOptions,
+          this.aiAnalysis,
+        );
+      } catch (err) {
+        this.logger.warn('AI post writer failed, falling back to structured narrative composer', err);
+      }
+    }
+
+    if (!draft) {
+      draft = this.postGen.generateFromProject(selected, genOptions, this.aiAnalysis);
+    }
     this.draftManager.save(draft);
     void this.context.globalState?.update('dev2linkedin.drafts', this.draftManager.exportSnapshot());
     this.activeSection = 'post-studio';
@@ -812,8 +861,9 @@ export class DashboardPanelManager implements vscode.Disposable {
       aiProvider: this.aiProvider,
       aiModel: this.aiModel,
       aiKeyConfigured: this.aiKeyConfigured,
-      aiApiKey: this.aiApiKey,
       aiAnalysis: this.aiAnalysis,
+      aiAnalysisError: this.aiAnalysisError,
+      inaccessibleRoutes: this.inaccessibleRoutes,
       postDrafts: drafts,
       githubHistory: this.repoHistory.list(),
       approvalRecords: this.approvalService.list(),
@@ -860,7 +910,10 @@ export class DashboardPanelManager implements vscode.Disposable {
   private getMergedMedia(): ProjectMediaItem[] {
     const selected = this.getSelectedProject();
     const isMobile =
-      selected && ['flutter', 'dart', 'mobile-app'].includes(selected.projectType.toLowerCase());
+      selected &&
+      ['flutter', 'dart', 'mobile-app', 'react-native', 'android', 'ios'].includes(
+        selected.projectType.toLowerCase(),
+      );
     let detected = (selected?.media ?? []).filter((m) => (!isMobile ? true : m.kind === 'logo'));
     if (isMobile && detected.length > 1) {
       detected = [detected[0]];

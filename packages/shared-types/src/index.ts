@@ -65,6 +65,9 @@ export interface ProjectMediaItem {
   filePath: string;
   previewUri: string;
   selected: boolean;
+  pageUrl?: string;
+  pageTitle?: string;
+  captureStatus?: 'captured' | 'inaccessible' | 'code-visual' | 'app-logo';
 }
 
 export interface ProjectManifest {
@@ -292,20 +295,41 @@ export interface EvidenceClaim {
   evidenceSource: string;
 }
 
+export interface AnalysisEvidenceClaim {
+  claim: string;
+  evidenceSource: string;
+  confidence?: 'Confirmed' | 'Inferred' | 'Unknown';
+}
+
 export interface ProjectAnalysisResult {
   analysisId: string;
   projectId: string;
   provider: AIProviderId;
+  projectIdentity?: {
+    name: string;
+    type: string;
+    purpose: string;
+    platform: string[];
+  };
   projectName: string;
   projectCategory: string;
   description: string;
+  executiveSummary?: string;
+  problemSolved?: string;
+  targetUsers?: string[];
+  userWorkflow?: string[];
   mainTechnologies: string[];
   frameworks: string[];
+  technologyStack?: string[];
   architecture: string;
-  features: EvidenceClaim[];
+  modules?: string[];
+  features: AnalysisEvidenceClaim[];
   backendComponents: string[];
   frontendComponents: string[];
   integrations: string[];
+  implementationHighlights?: string[];
+  completedCapabilities?: string[];
+  limitations?: string[];
   deploymentInfo: string | null;
   evidenceSources: string[];
   missingInformation: string[];
@@ -347,6 +371,27 @@ export interface PostVersion {
   note: string;
 }
 
+export interface StructuredLinkedInPost {
+  hook: string;
+  problem: string;
+  projectIntroduction: string;
+  keyFeatures: string[];
+  technologyStack: string[];
+  developmentJourney: string;
+  projectStatus: string;
+  callToAction: string;
+  hashtags: string[];
+  fullPost: string;
+  wordCount: number;
+  qualityChecks: {
+    projectAccuracy: boolean;
+    evidenceBased: boolean;
+    readability: boolean;
+    professionalTone: boolean;
+    noFabricatedClaims: boolean;
+  };
+}
+
 export interface LinkedInPostDraft {
   draftId: string;
   projectId: string;
@@ -359,6 +404,7 @@ export interface LinkedInPostDraft {
   characterCount: number;
   status: 'draft' | 'pending-approval';
   versions: PostVersion[];
+  structuredPost?: StructuredLinkedInPost;
   updatedAt: string;
 }
 
@@ -439,6 +485,8 @@ export interface DashboardState {
   aiKeyConfigured: boolean;
   aiApiKey?: string;
   aiAnalysis: ProjectAnalysisResult | null;
+  aiAnalysisError?: string | null;
+  inaccessibleRoutes?: Array<{ route: string; reason: string }>;
   postDrafts: LinkedInPostDraft[];
   githubHistory: GitHubRepositoryRecord[];
   approvalRecords: ApprovalRecord[];

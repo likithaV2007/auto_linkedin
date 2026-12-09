@@ -5,7 +5,7 @@ import type { ProjectManifest } from '@dev2linkedin/shared-types';
 import { DEFAULT_IGNORED_DIRS, isSafePath, isSymlink } from './security';
 import { detectGitMetadata } from './gitDetector';
 import { parseReadmeSummary } from './readmeParser';
-import { detectDevelopedBy, detectProjectMedia } from './mediaDetector';
+import { detectDevelopedBy, detectMobileAppLogo, detectProjectMedia } from './mediaDetector';
 import type { ProjectDetector, ScanOptions } from './types';
 import { NodeProjectDetector } from './adapters/nodeAdapter';
 import { PythonProjectDetector } from './adapters/pythonAdapter';
@@ -15,11 +15,13 @@ import { RustProjectDetector } from './adapters/rustAdapter';
 import { GoProjectDetector } from './adapters/goAdapter';
 import { PhpProjectDetector } from './adapters/phpAdapter';
 import { DotNetProjectDetector } from './adapters/dotnetAdapter';
+import { AndroidNativeProjectDetector } from './adapters/androidAdapter';
 
 export const DEFAULT_DETECTORS: ProjectDetector[] = [
   new NodeProjectDetector(),
   new PythonProjectDetector(),
   new FlutterDartProjectDetector(),
+  new AndroidNativeProjectDetector(),
   new JavaProjectDetector(),
   new RustProjectDetector(),
   new GoProjectDetector(),
@@ -82,7 +84,20 @@ export async function scanWorkspace(
 
       const readmeSummary = await parseReadmeSummary(resolvedRoot, currentDir, filesInDir);
       const developedBy = await detectDevelopedBy(currentDir) || await detectDevelopedBy(resolvedRoot);
-      const media = currentDir === resolvedRoot ? await detectProjectMedia(currentDir) : [];
+      const isMobileType = ['flutter', 'dart', 'mobile-app', 'react-native', 'android', 'ios'].includes(
+        primary.projectType.toLowerCase(),
+      );
+      let media = [] as Awaited<ReturnType<typeof detectProjectMedia>>;
+      if (isMobileType) {
+        const mobileLogo = await detectMobileAppLogo(currentDir);
+        if (mobileLogo) {
+          media = [mobileLogo];
+        } else {
+          warnings.push('No custom application logo found in mobile project assets or launcher configuration.');
+        }
+      } else if (currentDir === resolvedRoot) {
+        media = await detectProjectMedia(currentDir);
+      }
       const localGit = currentDir === resolvedRoot ? rootGit : await detectGitMetadata(currentDir);
       const gitBranch = localGit.branch ?? rootGit.branch;
       const gitRemote = localGit.remote ?? rootGit.remote;

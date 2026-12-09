@@ -7,6 +7,7 @@ import { DEFAULT_IGNORED_DIRS, isSafePath, isSymlink } from './security';
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']);
 const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.m4v']);
 const LOGO_HINT_RE = /(?:logo|brand|app-icon|appicon|ic_launcher|emblem)/i;
+const FRAMEWORK_PLACEHOLDER_RE = /^(?:flutter|react|react-native|expo|ionic|vscode|antigravity|placeholder|default)[_-]?(?:logo|icon)?$/i;
 const IGNORED_ICON_SVG_RE = /^(?:icon|favicon)\.svg$/i;
 const SECRET_FILE_RE = /(?:\.env|\.pem|\.key|\.p12|\.pfx|id_rsa|credentials|secrets)/i;
 
@@ -147,8 +148,8 @@ export async function detectProjectMedia(
   projectRoot: string,
   options: { maxDepth?: number; maxItems?: number } = {},
 ): Promise<ProjectMediaItem[]> {
-  const maxDepth = options.maxDepth ?? 5;
-  const maxItems = options.maxItems ?? 24;
+  const maxDepth = options.maxDepth ?? 8;
+  const maxItems = options.maxItems ?? 40;
   const resolvedRoot = path.resolve(projectRoot);
   const items: ProjectMediaItem[] = [];
   const seenHashes = new Set<string>();
@@ -188,10 +189,13 @@ export async function detectProjectMedia(
       seenHashes.add(check.sha256);
 
       if (IMAGE_EXTS.has(ext)) {
+        const baseNoExt = path.basename(entry.name, ext);
+        const isFrameworkPlaceholder = FRAMEWORK_PLACEHOLDER_RE.test(baseNoExt);
         const isLogo =
-          LOGO_HINT_RE.test(entry.name) ||
-          LOGO_HINT_RE.test(path.basename(currentDir)) ||
-          /mipmap-xxxhdpi|AppIcon\.appiconset/i.test(currentDir);
+          !isFrameworkPlaceholder &&
+          (LOGO_HINT_RE.test(entry.name) ||
+            LOGO_HINT_RE.test(path.basename(currentDir)) ||
+            /mipmap-(?:xxxhdpi|xxhdpi|xhdpi|hdpi)|AppIcon\.appiconset/i.test(currentDir));
         items.push({
           id: makeMediaId(fullPath),
           name: entry.name,
@@ -234,6 +238,143 @@ export async function detectProjectMedia(
     keptOsIcon = true;
     return true;
   });
+}
+
+function scoreResolution(filePath: string, width?: number, height?: number): number {
+  const area = (width ?? 0) * (height ?? 0);
+  let hint = 0;
+  if (/xxxhdpi|1024/i.test(filePath)) hint = 500_000;
+  else if (/xxhdpi|512/i.test(filePath)) hint = 400_000;
+  else if (/xhdpi|192/i.test(filePath)) hint = 300_000;
+  else if (/hdpi|144/i.test(filePath)) hint = 200_000;
+  else if (/mdpi/i.test(filePath)) hint = 100_000;
+  return area + hint;
+}
+
+/**
+ * Resolves the configured production application logo / launcher icon for Mobile projects
+ * (Flutter, React Native, Expo, Native Android, iOS).
+ * Never substitutes framework default or placeholder logos when a real logo is absent.
+ */
+export async function detectMobileAppLogo(projectRoot: string): Promise<ProjectMediaItem | null> {
+  const resolvedRoot = path.resolve(projectRoot);
+  const configuredPaths: string[] = [];
+
+  // 1. Check Flutter pubspec.yaml launcher icon configuration
+  try {
+    const pubspec = await fs.readFile(path.join(resolvedRoot, 'pubspec.yaml'), 'utf8');
+    const iconSection = pubspec.match(/(?:flutter_launcher_icons|flutter_icons)\s*:[\s\S]{0,600}/m);
+    if (iconSection) {
+      for (const m of iconSection[0].matchAll(/(?:image_path|image_path_android|image_path_ios)\s*:\s*['"]?([^\r\n'"]+)['"]?/g)) {
+        if (m[1]?.trim()) configuredPaths.push(m[1].trim());
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  // 2. Check Expo / React Native app.json or app.config.json
+  for (const cfgFile of ['app.json', 'app.config.json']) {
+    try {
+      const raw = await fs.readFile(path.join(resolvedRoot, cfgFile), 'utf8');
+      const parsed = JSON.parse(raw) as {
+        icon?: string;
+        expo?: { icon?: string; android?: { adaptiveIcon?: { foregroundImage?: string } }; ios?: { icon?: string } };
+      };
+      const candidates = [
+        parsed.expo?.icon,
+        parsed.expo?.android?.adaptiveIcon?.foregroundImage,
+        parsed.expo?.ios?.icon,
+        parsed.icon,
+      ];
+      for (const c of candidates) {
+        if (typeof c === 'string' && c.trim()) configuredPaths.push(c.trim());
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const rel of configuredPaths) {
+    const abs = path.resolve(resolvedRoot, rel);
+    if (!isSafePath(resolvedRoot, abs)) continue;
+    const baseNoExt = path.basename(abs, path.extname(abs));
+    if (FRAMEWORK_PLACEHOLDER_RE.test(baseNoExt)) continue;
+    const check = await validateMediaFile(abs, 'image');
+    if (check.valid) {
+      return {
+        id: makeMediaId(abs),
+        name: path.basename(abs),
+        kind: 'logo',
+        source: 'detected',
+        filePath: abs,
+        previewUri: '',
+        selected: true,
+        captureStatus: 'app-logo',
+      };
+    }
+  }
+
+  // 3. Check AndroidManifest.xml android:icon attribute (e.g. @mipmap/ic_launcher_brand)
+  let manifestIconName = 'ic_launcher';
+  const manifestCandidates = [
+    path.join(resolvedRoot, 'android', 'app', 'src', 'main', 'AndroidManifest.xml'),
+    path.join(resolvedRoot, 'app', 'src', 'main', 'AndroidManifest.xml'),
+    path.join(resolvedRoot, 'AndroidManifest.xml'),
+  ];
+  for (const mf of manifestCandidates) {
+    try {
+      const xml = await fs.readFile(mf, 'utf8');
+      const iconMatch = xml.match(/android:icon\s*=\s*["']@(?:mipmap|drawable)\/([a-zA-Z0-9_.-]+)["']/);
+      if (iconMatch?.[1]) {
+        manifestIconName = iconMatch[1];
+        break;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // 4. Scan project assets, Android mipmap/drawable, and iOS AppIcon sets for valid non-framework logos
+  const media = await detectProjectMedia(resolvedRoot, { maxDepth: 8, maxItems: 60 });
+  const nonFrameworkLogos: Array<{ item: ProjectMediaItem; score: number }> = [];
+
+  for (const item of media) {
+    if (item.kind !== 'logo' && item.kind !== 'image') continue;
+    const baseNoExt = path.basename(item.name, path.extname(item.name));
+    if (FRAMEWORK_PLACEHOLDER_RE.test(baseNoExt)) continue;
+
+    const isConfiguredAndroidIcon =
+      /mipmap-|drawable-/i.test(item.filePath) && baseNoExt === manifestIconName;
+    const isIosAppIcon = /AppIcon\.appiconset/i.test(item.filePath);
+    const isAssetLogo =
+      /(?:^|[\\/])assets[\\/]/i.test(item.filePath) && LOGO_HINT_RE.test(item.name);
+    const isRootLogo = LOGO_HINT_RE.test(item.name);
+
+    if (!isConfiguredAndroidIcon && !isIosAppIcon && !isAssetLogo && !isRootLogo) {
+      continue;
+    }
+
+    const check = await validateMediaFile(item.filePath, 'image');
+    if (!check.valid) continue;
+
+    let priority = scoreResolution(item.filePath, check.width, check.height);
+    if (isAssetLogo || isRootLogo) priority += 2_000_000; // Prefer explicit project logo asset over OS template
+    if (isConfiguredAndroidIcon) priority += 1_000_000;
+    if (isIosAppIcon) priority += 900_000;
+
+    nonFrameworkLogos.push({
+      item: { ...item, kind: 'logo', selected: true, captureStatus: 'app-logo' },
+      score: priority,
+    });
+  }
+
+  if (nonFrameworkLogos.length === 0) {
+    return null;
+  }
+
+  nonFrameworkLogos.sort((a, b) => b.score - a.score);
+  return nonFrameworkLogos[0].item;
 }
 
 /**

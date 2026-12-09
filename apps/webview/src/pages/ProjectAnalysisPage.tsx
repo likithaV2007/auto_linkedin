@@ -15,12 +15,20 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import type { ProjectManifest, ProjectMediaItem, WorkspaceInfo } from '@dev2linkedin/shared-types';
+import type {
+  ProjectAnalysisResult,
+  ProjectManifest,
+  ProjectMediaItem,
+  WorkspaceInfo,
+} from '@dev2linkedin/shared-types';
 
 interface ProjectAnalysisPageProps {
   workspace: WorkspaceInfo;
   projects: ProjectManifest[];
   selectedProject: ProjectManifest | null;
+  aiAnalysis?: ProjectAnalysisResult | null;
+  aiAnalysisError?: string | null;
+  inaccessibleRoutes?: Array<{ route: string; reason: string }>;
   media: ProjectMediaItem[];
   projectName: string;
   developedBy: string;
@@ -44,6 +52,9 @@ export function ProjectAnalysisPage({
   workspace,
   projects,
   selectedProject,
+  aiAnalysis,
+  aiAnalysisError,
+  inaccessibleRoutes = [],
   media,
   projectName,
   developedBy,
@@ -261,13 +272,68 @@ export function ProjectAnalysisPage({
               )}
             </div>
 
+            {aiAnalysisError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-danger/40 bg-danger/10 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-red-200"
+              >
+                <div>
+                  <p className="font-semibold text-red-300">AI Project Analysis Failed</p>
+                  <p className="text-[11px] text-red-200/90 mt-0.5">{aiAnalysisError}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onAnalyseProject}
+                  className="rounded-lg border border-red-400/40 bg-red-500/20 hover:bg-red-500/30 px-3 py-1.5 text-[11px] font-medium text-white"
+                >
+                  Retry Analysis
+                </button>
+              </div>
+            )}
+
             {selectedProject ? (
               <div className="space-y-4">
-                {selectedProject.readmeSummary && (
-                  <div className="rounded-xl border border-border/70 bg-elevated/50 p-3.5 space-y-1">
-                    <p className="text-[11px] font-medium text-purpleSoft">Detected Project Summary</p>
-                    <p className="text-xs text-muted leading-relaxed">{selectedProject.readmeSummary}</p>
+                {aiAnalysis && (aiAnalysis.executiveSummary || aiAnalysis.problemSolved) ? (
+                  <div className="rounded-xl border border-purple/30 bg-purple/5 p-3.5 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold text-purpleSoft">
+                        Plain-Language AI Explanation ({aiAnalysis.provider})
+                      </p>
+                      <span className="rounded-full bg-elevated px-2 py-0.5 text-[10px] text-muted">
+                        Readiness: {aiAnalysis.showcaseReadiness}
+                      </span>
+                    </div>
+                    <p className="text-fg leading-relaxed">
+                      {aiAnalysis.executiveSummary || aiAnalysis.description}
+                    </p>
+                    {aiAnalysis.problemSolved && (
+                      <p className="text-[11px] text-muted">
+                        <strong className="text-fg">Problem it solves:</strong> {aiAnalysis.problemSolved}
+                      </p>
+                    )}
+                    {aiAnalysis.userWorkflow && aiAnalysis.userWorkflow.length > 0 && (
+                      <div className="text-[11px] text-muted space-y-0.5">
+                        <p className="font-medium text-fg">How it works:</p>
+                        <ul className="list-disc pl-4 space-y-0.5">
+                          {aiAnalysis.userWorkflow.slice(0, 4).map((step, i) => (
+                            <li key={i}>{step}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {aiAnalysis.limitations && aiAnalysis.limitations.length > 0 && (
+                      <p className="text-[11px] text-amber-300/90">
+                        <strong>Limitations noted:</strong> {aiAnalysis.limitations.join(' · ')}
+                      </p>
+                    )}
                   </div>
+                ) : (
+                  selectedProject.readmeSummary && (
+                    <div className="rounded-xl border border-border/70 bg-elevated/50 p-3.5 space-y-1">
+                      <p className="text-[11px] font-medium text-purpleSoft">Detected Project Summary</p>
+                      <p className="text-xs text-muted leading-relaxed">{selectedProject.readmeSummary}</p>
+                    </div>
+                  )
                 )}
 
                 <div className="space-y-1.5">
@@ -386,8 +452,20 @@ export function ProjectAnalysisPage({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="truncate font-medium text-fg">{item.name}</span>
+                <div className="space-y-0.5 text-[11px]">
+                  <span className="block truncate font-medium text-fg">
+                    {item.pageTitle || item.name}
+                  </span>
+                  {item.pageUrl && (
+                    <span className="block truncate text-[10px] text-muted font-mono">
+                      {item.pageUrl}
+                    </span>
+                  )}
+                  {item.captureStatus && (
+                    <span className="inline-block rounded bg-elevated px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-purpleSoft">
+                      {item.captureStatus}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/50 text-[10px]">
@@ -443,6 +521,19 @@ export function ProjectAnalysisPage({
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {inaccessibleRoutes.length > 0 && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-200 space-y-1">
+            <p className="font-semibold">Skipped or Inaccessible Routes ({inaccessibleRoutes.length})</p>
+            <ul className="list-disc pl-4 space-y-0.5">
+              {inaccessibleRoutes.slice(0, 6).map((r, i) => (
+                <li key={i}>
+                  <span className="font-mono">{r.route}</span> — {r.reason}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </section>

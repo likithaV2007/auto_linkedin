@@ -231,6 +231,9 @@ export function App(): React.ReactElement {
             workspace={state.workspace}
             projects={state.detectedProjects}
             selectedProject={selectedProject}
+            aiAnalysis={state.aiAnalysis}
+            aiAnalysisError={state.aiAnalysisError}
+            inaccessibleRoutes={state.inaccessibleRoutes}
             media={state.projectMedia}
             projectName={projectName}
             developedBy={developedBy}

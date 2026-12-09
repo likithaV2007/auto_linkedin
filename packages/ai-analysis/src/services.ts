@@ -4,7 +4,7 @@ import type {
   SanitizedProjectManifest,
 } from '@dev2linkedin/shared-types';
 import { AIProviderError, type AIProvider, type TokenUsageRecord } from './types';
-import { StructuredOutputValidator } from './validator';
+import { StructuredOutputValidator, validateAnalysisQuality } from './validator';
 
 export interface ApprovedFileExcerpt {
   filePath: string;
@@ -14,17 +14,29 @@ export interface ApprovedFileExcerpt {
 export class PromptTemplateManager {
   public buildSystemPrompt(): string {
     return [
-      'You are an accurate software architecture analyst.',
+      'You are an expert product and software architecture analyst explaining software projects clearly to BOTH technical and non-technical readers.',
+      'Carefully read the provided project manifest and actual source code excerpts.',
+      'Write in plain, everyday language so someone who does not know programming can understand what the project is, why it was built, what problem it solves, who uses it, what happens when a user opens it, and how its parts work together (explain any technical terms simply).',
       'Return ONLY a valid JSON object with these exact keys:',
-      '{ "projectName": string, "projectCategory": string, "description": string (at least 2-3 clear sentences),',
-      '"mainTechnologies": string[], "frameworks": string[], "architecture": string,',
-      '"features": [{ "claim": string, "evidenceSource": string }],',
+      '{ "projectIdentity": { "name": string, "type": string, "purpose": string, "platform": string[] },',
+      '"projectName": string, "projectCategory": string,',
+      '"executiveSummary": string (clear 2-4 sentence plain-English summary of what this specific project does and why it exists),',
+      '"description": string (clear multi-sentence explanation specific to the codebase),',
+      '"problemSolved": string (the specific real-world problem this project solves),',
+      '"targetUsers": string[],',
+      '"userWorkflow": string[] (step-by-step what happens when a user opens and uses it),',
+      '"mainTechnologies": string[], "frameworks": string[], "technologyStack": string[] (plain-English role for each tech, e.g. "Firebase: handles user sign-in and cloud storage"),',
+      '"architecture": string, "modules": string[],',
+      '"features": [{ "claim": string, "evidenceSource": string, "confidence": "Confirmed" | "Inferred" | "Unknown" }],',
       '"backendComponents": string[], "frontendComponents": string[], "integrations": string[],',
+      '"implementationHighlights": string[], "completedCapabilities": string[], "limitations": string[],',
       '"deploymentInfo": string | null, "evidenceSources": string[],',
       '"missingInformation": string[], "securityWarnings": string[],',
       '"showcaseReadiness": "ready" | "needs-info" | "blocked" }.',
-      'Every feature claim MUST cite an evidenceSource from the provided manifest or approved excerpts.',
-      'Do NOT invent features, deployment URLs, or test results that are not evidenced.',
+      'STRICT ACCURACY RULES: Base every claim directly on the provided files.',
+      'Every feature MUST cite a real filePath from approvedExcerpts or manifest in evidenceSource.',
+      'Do NOT invent features (such as payments, login, AI, or mobile screens) that are not evidenced in the source files.',
+      'List incomplete or missing pieces honestly under "limitations" and "missingInformation".',
     ].join(' ');
   }
 
@@ -35,9 +47,9 @@ export class PromptTemplateManager {
     return JSON.stringify(
       {
         sanitizedManifest: manifest,
-        approvedExcerpts: excerpts.map((e) => ({
+        approvedExcerpts: excerpts.slice(0, 12).map((e) => ({
           filePath: e.filePath,
-          excerpt: e.excerpt.slice(0, 1500),
+          excerpt: e.excerpt.slice(0, 1800),
         })),
       },
       null,
@@ -151,7 +163,7 @@ export class ProjectAnalysisService {
     const userPrompt = this.promptManager.buildUserPrompt(manifest, approvedExcerpts);
 
     const response = await this.retryManager.execute(() =>
-      provider.complete({ systemPrompt, userPrompt }),
+      provider.complete({ systemPrompt, userPrompt, maxTokens: 2000 }),
     );
 
     this.tokenTracker.record(provider.id, response.promptTokens, response.completionTokens);
@@ -159,6 +171,15 @@ export class ProjectAnalysisService {
     const validated = this.validator.validate(response.content, manifest.projectId, provider.id);
     const localEvidence = this.evidenceExtractor.extractLocalEvidence(manifest, approvedExcerpts);
     validated.evidenceSources = Array.from(new Set([...validated.evidenceSources, ...localEvidence]));
+
+    const quality = validateAnalysisQuality(
+      validated,
+      manifest,
+      approvedExcerpts.map((e) => e.filePath),
+    );
+    if (!quality.ok) {
+      throw new AIProviderError('invalid_output', quality.issues.join(' '));
+    }
 
     this.storage.save(manifest.projectId, validated);
     return validated;
