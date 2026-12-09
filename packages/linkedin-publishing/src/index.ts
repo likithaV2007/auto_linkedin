@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import type { PublishingHistoryRecord } from '@dev2linkedin/shared-types';
 
-export const DEFAULT_LINKEDIN_API_VERSION = '202501';
+export const DEFAULT_LINKEDIN_API_VERSION = '202610';
 
 export interface PublishingApproval {
   approved: boolean;
@@ -622,6 +622,26 @@ export class LinkedInPostsService {
         timestamp: new Date().toISOString(),
       });
       throw err;
+    }
+  }
+
+  public async deletePost(params: { accessToken: string; postId: string }): Promise<void> {
+    if (!params.postId || params.postId.trim().length === 0) {
+      throw new LinkedInPublishError('invalid_payload', 'Post identifier is required to revoke a post.');
+    }
+
+    const url = `https://api.linkedin.com/rest/posts/${encodeURIComponent(params.postId)}`;
+    const res = await this.fetcher(url, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'LinkedIn-Version': this.apiVersion,
+        'X-Restli-Protocol-Version': '2.0.0',
+      },
+    });
+
+    if (!res.ok) {
+      throw this.mapper.mapHttpError(res.status, 'LinkedIn post deletion failed');
     }
   }
 }

@@ -32,6 +32,12 @@ const {
 });
 
 vi.mock('vscode', () => ({
+  env: {
+    appName: 'Visual Studio Code',
+    uriScheme: 'vscode',
+    appHost: 'desktop',
+    openExternal: vi.fn(async () => true),
+  },
   window: {
     createTreeView,
     registerWebviewViewProvider,
@@ -138,7 +144,7 @@ describe('Dev2LinkedIn Extension Core', () => {
     provider.resolveWebviewView(mockWebviewView);
     expect(mockWebviewView.webview.html).toContain('Dev2Share');
     expect(mockWebviewView.webview.html).toContain('Project Analysis');
-    expect(mockWebviewView.webview.html).toContain('Post &amp; Publish');
+    expect(mockWebviewView.webview.html).toContain('Preview &amp; Publish');
     expect(mockWebviewView.webview.html).toContain('LinkedIn Account');
   });
 

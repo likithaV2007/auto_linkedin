@@ -11,7 +11,7 @@ export interface NavSection {
 
 export const NAV_SECTIONS: NavSection[] = [
   { id: 'project-analysis', label: 'Project Analysis', description: 'Analyse project details, brainstorm, and media' },
-  { id: 'post-studio', label: 'Post & Publish', description: 'Review post, attach media, and publish to LinkedIn' },
+  { id: 'post-studio', label: 'Preview & Publish', description: 'Edit preview, attach media, and publish to LinkedIn' },
   { id: 'linkedin-settings', label: 'LinkedIn Account', description: 'Connect LinkedIn and view publishing history' },
 ];
 
@@ -78,6 +78,7 @@ export interface ProjectManifest {
   description: string;
   readmeSummary: string;
   developedBy?: string;
+  teamCrew?: string;
   brainstorm?: string;
   media?: ProjectMediaItem[];
   gitBranch: string | null;
@@ -230,6 +231,10 @@ export interface PostGenerationOptions {
   technicalDetail: 'low' | 'medium' | 'high';
   githubUrl?: string;
   customDescription?: string;
+  problemStatement?: string;
+  developedBy?: string;
+  teamCrew?: string;
+  attachedMediaSummary?: string;
   targetAudience?: string;
 }
 
@@ -286,6 +291,7 @@ export type PublishingStatus =
   | 'Processing Media'
   | 'Publishing'
   | 'Published'
+  | 'Revoked'
   | 'Failed'
   | 'Cancelled';
 
@@ -316,6 +322,7 @@ export interface GitHubRepositoryRecord {
 export interface DashboardState {
   productName: string;
   extensionVersion: string;
+  extensionLogoUri?: string;
   extensionStatus: 'active' | 'initializing' | 'error';
   activeSection: NavSectionId;
   workspace: WorkspaceInfo;
@@ -335,6 +342,7 @@ export interface DashboardState {
   linkedinConnected: boolean;
   linkedinMemberName: string | null;
   linkedinMemberUrn: string | null;
+  linkedinAvatarUrl?: string | null;
   projectMedia: ProjectMediaItem[];
   integrations: IntegrationState[];
   recentActivity: ActivityItem[];
@@ -349,7 +357,7 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:navigate'; section: NavSectionId }
   | { type: 'webview:refresh' }
   | { type: 'webview:selectProject'; projectId: string }
-  | { type: 'webview:updateProjectDetails'; projectId: string; developedBy: string; brainstorm: string }
+  | { type: 'webview:updateProjectDetails'; projectId: string; projectName?: string; developedBy: string; teamCrew?: string; brainstorm: string }
   | { type: 'webview:pickMedia'; kind: 'image' | 'video' }
   | { type: 'webview:toggleMedia'; mediaId: string }
   | { type: 'webview:reorderMedia'; mediaId: string; direction: 'up' | 'down' }
@@ -362,6 +370,8 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:saveDraft'; draftId: string; fullText: string; hashtags: string[] }
   | { type: 'webview:requestPostApproval'; draftId: string }
   | { type: 'webview:approveAndPublish'; draftId: string }
+  | { type: 'webview:revokePost'; historyId: string }
+  | { type: 'webview:retakePost'; historyId: string }
   | { type: 'webview:signInWithLinkedIn' }
   | { type: 'webview:disconnectLinkedIn' }
   | { type: 'webview:decideApproval'; approvalId: string; decision: 'approved' | 'rejected' }
@@ -369,5 +379,5 @@ export type WebviewToExtensionMessage =
 
 export type ExtensionToWebviewMessage =
   | { type: 'extension:state'; payload: DashboardState }
-  | { type: 'extension:loading'; isLoading: boolean }
+  | { type: 'extension:loading'; isLoading: boolean; statusText?: string; progress?: number }
   | { type: 'extension:error'; message: string };

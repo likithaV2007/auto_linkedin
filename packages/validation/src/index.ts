@@ -132,7 +132,9 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
         value: {
           type: 'webview:updateProjectDetails',
           projectId: record.projectId,
+          projectName: typeof record.projectName === 'string' ? record.projectName : undefined,
           developedBy: record.developedBy,
+          teamCrew: typeof record.teamCrew === 'string' ? record.teamCrew : undefined,
           brainstorm: record.brainstorm,
         },
       };
@@ -182,6 +184,20 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
         return { ok: false, error: 'Invalid draftId for webview:approveAndPublish.' };
       }
       return { ok: true, value: { type: 'webview:approveAndPublish', draftId: record.draftId } };
+    }
+
+    case 'webview:revokePost': {
+      if (typeof record.historyId !== 'string' || record.historyId.trim().length === 0) {
+        return { ok: false, error: 'Invalid historyId for webview:revokePost.' };
+      }
+      return { ok: true, value: { type: 'webview:revokePost', historyId: record.historyId } };
+    }
+
+    case 'webview:retakePost': {
+      if (typeof record.historyId !== 'string' || record.historyId.trim().length === 0) {
+        return { ok: false, error: 'Invalid historyId for webview:retakePost.' };
+      }
+      return { ok: true, value: { type: 'webview:retakePost', historyId: record.historyId } };
     }
 
     case 'webview:signInWithLinkedIn':

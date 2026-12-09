@@ -1,15 +1,37 @@
 {
-  "name": "dev2linkedin",
+  "name": "dev2share",
   "displayName": "Dev2Share",
-  "description": "Turn your active codebase into high-signal LinkedIn developer posts.",
+  "description": "Turn your active coding projects into ready-to-publish LinkedIn posts and demos—with local security scanning and explicit approval before anything is shared.",
   "version": "0.1.0",
-  "publisher": "dev2linkedin",
+  "publisher": "dev2share",
+  "icon": "logo.png",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/likithaV2007/auto_linkedin.git"
+  },
+  "homepage": "https://github.com/likithaV2007/auto_linkedin#readme",
+  "bugs": {
+    "url": "https://github.com/likithaV2007/auto_linkedin/issues"
+  },
+  "qna": "marketplace",
+  "galleryBanner": {
+    "color": "#101321",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.95.0"
   },
   "categories": [
-    "Other"
+    "Other",
+    "Visualization"
+  ],
+  "keywords": [
+    "dev2share",
+    "linkedin",
+    "project-analysis",
+    "developer-advocacy",
+    "antigravity"
   ],
   "activationEvents": [
     "onStartupFinished"
@@ -37,31 +59,31 @@
     "commands": [
       {
         "command": "dev2linkedin.openDashboard",
-        "title": "Dev2LinkedIn: Open Dashboard"
+        "title": "Dev2Share: Open Dashboard"
       },
       {
         "command": "dev2linkedin.analyseProject",
-        "title": "Dev2LinkedIn: Analyse Project"
+        "title": "Dev2Share: Analyse Project"
       },
       {
         "command": "dev2linkedin.generatePost",
-        "title": "Dev2LinkedIn: Generate Post"
+        "title": "Dev2Share: Generate Post"
       },
       {
         "command": "dev2linkedin.openHistory",
-        "title": "Dev2LinkedIn: Open Publishing History"
+        "title": "Dev2Share: Open Publishing History"
       },
       {
         "command": "dev2linkedin.openSettings",
-        "title": "Dev2LinkedIn: Open Settings"
+        "title": "Dev2Share: Open Settings"
       },
       {
         "command": "dev2linkedin.markProjectComplete",
-        "title": "Dev2LinkedIn: Mark Project Complete"
+        "title": "Dev2Share: Mark Project Complete"
       }
     ],
     "configuration": {
-      "title": "Dev2LinkedIn",
+      "title": "Dev2Share",
       "properties": {
         "dev2linkedin.autoAnalyse": {
           "type": "boolean",
@@ -82,7 +104,7 @@
         },
         "dev2linkedin.linkedinApiVersion": {
           "type": "string",
-          "default": "202501",
+          "default": "202610",
           "description": "LinkedIn REST API version header (YYYYMM) used for Images, Videos, and Posts APIs."
         },
         "dev2linkedin.completion.enabled": {
@@ -113,7 +135,10 @@
     "build": "node esbuild.config.mjs",
     "watch": "node esbuild.config.mjs --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "package": "vsce package --no-dependencies --allow-missing-repository"
+    "package": "vsce package --no-dependencies",
+    "package:ovsx": "ovsx package --no-dependencies",
+    "publish:vsce": "vsce publish --no-dependencies",
+    "publish:ovsx": "ovsx publish --no-dependencies"
   },
   "dependencies": {
     "@dev2linkedin/ai-analysis": "workspace:*",
@@ -132,7 +157,8 @@
   "devDependencies": {
     "@types/vscode": "^1.95.0",
     "@vscode/vsce": "^3.2.2",
-    "esbuild": "^0.24.2",
+    "esbuild": "^0.25.0",
+    "ovsx": "^1.4.0",
     "typescript": "^5.7.3"
   }
 }

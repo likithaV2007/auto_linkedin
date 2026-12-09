@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Check,
   Copy,
+  Edit3,
   ExternalLink,
   Hash,
   Plus,
@@ -30,6 +31,7 @@ interface PostPublishPageProps {
   media: ProjectMediaItem[];
   linkedinConnected: boolean;
   linkedinMemberName: string | null;
+  linkedinAvatarUrl?: string | null;
   isPublishing: boolean;
   onChangeDraftText: (value: string) => void;
   onChangePostStyle: (style: PostStyle) => void;
@@ -50,6 +52,7 @@ export function PostPublishPage({
   media,
   linkedinConnected,
   linkedinMemberName,
+  linkedinAvatarUrl,
   isPublishing,
   onChangeDraftText,
   onChangePostStyle,
@@ -62,6 +65,7 @@ export function PostPublishPage({
   onOpenAccount,
 }: PostPublishPageProps): React.ReactElement {
   const [copied, setCopied] = useState(false);
+  const [isEditingPreview, setIsEditingPreview] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
 
   const selectedMedia = media.filter((m) => m.selected);
@@ -281,17 +285,37 @@ export function PostPublishPage({
         {/* RIGHT COLUMN — LIVE LINKEDIN PREVIEW & APPROVAL */}
         <section className="lg:col-span-5 flex flex-col justify-between gap-4">
           <div className="rounded-xl border border-border bg-panel p-5 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-fg">Live Post Preview</h3>
-              <span className="rounded-full border border-border bg-elevated px-2.5 py-0.5 text-[10px] font-medium text-muted">
-                {postFormat}
-              </span>
+              <div className="flex items-center gap-2">
+                {activeDraft && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingPreview((prev) => !prev)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-elevated hover:bg-white/5 px-2.5 py-1 text-[11px] text-fg transition-colors"
+                  >
+                    <Edit3 className="h-3 w-3 text-purpleSoft" />
+                    {isEditingPreview ? 'Done Editing' : 'Edit Preview'}
+                  </button>
+                )}
+                <span className="rounded-full border border-border bg-elevated px-2.5 py-0.5 text-[10px] font-medium text-muted">
+                  {postFormat}
+                </span>
+              </div>
             </div>
 
             <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
               <div className="flex items-center gap-2.5">
-                <div className="h-9 w-9 rounded-full bg-linkedin/20 border border-linkedin/40 flex items-center justify-center shrink-0">
-                  <User className="h-4 w-4 text-linkedin" />
+                <div className="h-9 w-9 rounded-full bg-linkedin/20 border border-linkedin/40 flex items-center justify-center shrink-0 overflow-hidden">
+                  {linkedinConnected && linkedinAvatarUrl ? (
+                    <img
+                      src={linkedinAvatarUrl}
+                      alt={linkedinMemberName ?? 'LinkedIn profile'}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <User className="h-4 w-4 text-linkedin" />
+                  )}
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-fg truncate">
@@ -301,9 +325,34 @@ export function PostPublishPage({
                 </div>
               </div>
 
-              <div className="text-xs text-fg/95 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto">
-                {draftText || 'Your generated LinkedIn post preview will appear here.'}
-              </div>
+              {isEditingPreview && activeDraft ? (
+                <div className="space-y-1.5">
+                  <textarea
+                    aria-label="Edit live preview caption"
+                    rows={8}
+                    value={draftText}
+                    onChange={(e) => onChangeDraftText(e.target.value)}
+                    className="w-full rounded-xl border border-purple/60 bg-elevated/60 p-3 text-xs text-fg leading-relaxed focus:outline-none"
+                  />
+                  <div className="flex items-center justify-between text-[10px] text-muted">
+                    <span>Editing preview directly ({draftText.length} / 3,000)</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSaveDraft();
+                        setIsEditingPreview(false);
+                      }}
+                      className="text-purpleSoft font-medium hover:underline"
+                    >
+                      Save Changes
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-fg/95 whitespace-pre-wrap break-words leading-relaxed max-h-56 overflow-y-auto">
+                  {draftText || 'Your generated LinkedIn post preview will appear here.'}
+                </div>
+              )}
 
               {selectedProject?.gitRemote && (
                 <div className="inline-flex items-center gap-1.5 text-[11px] text-linkedin">
@@ -312,19 +361,29 @@ export function PostPublishPage({
                 </div>
               )}
 
-              {selectedVideo ? (
+              {selectedVideo && (
                 <div className="rounded-lg overflow-hidden border border-border bg-black/40">
                   <video src={selectedVideo.previewUri} controls className="w-full max-h-48 object-contain" />
                 </div>
-              ) : selectedImages.length > 0 ? (
-                <div className="rounded-lg overflow-hidden border border-border bg-black/30">
-                  <img
-                    src={selectedImages[0].previewUri}
-                    alt={selectedImages[0].name}
-                    className="w-full max-h-48 object-contain"
-                  />
+              )}
+
+              {selectedImages.length > 0 && (
+                <div
+                  className={`grid gap-2 ${
+                    selectedImages.length > 1 ? 'grid-cols-2' : 'grid-cols-1'
+                  }`}
+                >
+                  {selectedImages.slice(0, 4).map((img) => (
+                    <div key={img.id} className="rounded-lg overflow-hidden border border-border bg-black/30">
+                      <img
+                        src={img.previewUri}
+                        alt={img.name}
+                        className="w-full max-h-44 object-contain"
+                      />
+                    </div>
+                  ))}
                 </div>
-              ) : null}
+              )}
             </div>
           </div>
 

@@ -1,0 +1,782 @@
+import * as childProcess from 'node:child_process';
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import * as http from 'node:http';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import type { ProjectMediaItem } from '@dev2linkedin/shared-types';
+
+const COMMON_DEV_PORTS = [5173, 3000, 5174, 4200, 8080, 8000, 4321];
+
+function existsSync(p: string): boolean {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('node:fs').existsSync(p) as boolean;
+  } catch {
+    return false;
+  }
+}
+
+function findBrowserExecutable(): string | null {
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+          'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+          'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+        ]
+      : process.platform === 'darwin'
+        ? [
+            '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+            '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+          ]
+        : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge'];
+
+  return candidates.find((p) => existsSync(p)) ?? null;
+}
+
+async function probeRunningDevServer(): Promise<string | null> {
+  for (const port of COMMON_DEV_PORTS) {
+    const url = `http://127.0.0.1:${port}/`;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 250);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok) return url;
+    } catch {
+      // not running
+    }
+  }
+  return null;
+}
+
+async function startStaticPreviewServer(
+  workspacePath: string,
+): Promise<{ url: string; close: () => void } | null> {
+  const htmlCandidates = [
+    path.join(workspacePath, 'dist', 'index.html'),
+    path.join(workspacePath, 'build', 'index.html'),
+    path.join(workspacePath, 'index.html'),
+    path.join(workspacePath, 'public', 'index.html'),
+  ];
+
+  for (const htmlFile of htmlCandidates) {
+    if (existsSync(htmlFile)) {
+      const rootDir = path.dirname(htmlFile);
+      const server = http.createServer(async (req, res) => {
+        const reqPath = (req.url ?? '/').split('?')[0];
+        const rel = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '');
+        const full = path.resolve(rootDir, rel);
+        if (!full.startsWith(path.resolve(rootDir))) {
+          res.writeHead(403);
+          res.end();
+          return;
+        }
+        try {
+          const data = await fs.readFile(full);
+          const ext = path.extname(full).toLowerCase();
+          const mime =
+            ext === '.html'
+              ? 'text/html'
+              : ext === '.js'
+                ? 'application/javascript'
+                : ext === '.css'
+                  ? 'text/css'
+                  : ext === '.svg'
+                    ? 'image/svg+xml'
+                    : ext === '.png'
+                      ? 'image/png'
+                      : 'application/octet-stream';
+          res.writeHead(200, { 'Content-Type': mime });
+          res.end(data);
+        } catch {
+          res.writeHead(404);
+          res.end();
+        }
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+      const addr = server.address();
+      if (addr && typeof addr !== 'string') {
+        return { url: `http://127.0.0.1:${addr.port}/`, close: () => server.close() };
+      }
+      server.close();
+    }
+  }
+
+  // Extension Webview bundle preview (e.g. VS Code / Antigravity extension projects)
+  const webviewDirs = [
+    path.join(workspacePath, 'apps', 'extension', 'dist', 'webview'),
+    path.join(workspacePath, 'apps', 'webview', 'dist'),
+    path.join(workspacePath, 'dist', 'webview'),
+  ];
+
+  for (const dir of webviewDirs) {
+    const jsFile = path.join(dir, 'index.js');
+    if (existsSync(jsFile)) {
+      const cssFile = path.join(dir, 'index.css');
+      const projectName = path.basename(workspacePath);
+      const server = http.createServer(async (req, res) => {
+        const reqPath = (req.url ?? '/').split('?')[0];
+        if (reqPath === '/index.js') {
+          res.writeHead(200, { 'Content-Type': 'application/javascript' });
+          res.end(await fs.readFile(jsFile));
+          return;
+        }
+        if (reqPath === '/index.css' && existsSync(cssFile)) {
+          res.writeHead(200, { 'Content-Type': 'text/css' });
+          res.end(await fs.readFile(cssFile));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="stylesheet" href="/index.css" />
+  <title>${projectName}</title>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    window.acquireVsCodeApi = function () {
+      var mockState = {
+        productName: 'Dev2Share',
+        extensionVersion: '0.1.0',
+        extensionStatus: 'active',
+        activeSection: 'project-analysis',
+        workspace: { available: true, name: ${JSON.stringify(projectName)}, path: ${JSON.stringify(workspacePath)}, folderCount: 1, detectedProject: null },
+        detectedProjects: [{
+          projectId: 'preview-1',
+          workspaceId: 'ws-1',
+          projectName: ${JSON.stringify(projectName)},
+          projectType: 'vscode-extension',
+          languages: ['TypeScript', 'React'],
+          frameworks: ['Tailwind CSS', 'VS Code Extension'],
+          dependencies: ['react', 'tailwindcss', 'typescript'],
+          description: 'Antigravity IDE extension preview',
+          readmeSummary: 'Turns verified local project milestones into LinkedIn developer posts.',
+          developedBy: 'Developer',
+          brainstorm: 'Automated project analysis, multi-page media capture, and LinkedIn publishing.',
+          gitBranch: 'main',
+          gitRemote: null,
+          projectRootReference: '.',
+          detectedFiles: ['package.json'],
+          confidence: 100,
+          warnings: []
+        }],
+        selectedProjectId: 'preview-1',
+        completionEvents: [],
+        securityReport: null,
+        sanitizedManifest: null,
+        githubUploadManifest: null,
+        cloudAiConsent: false,
+        aiProvider: 'gemini',
+        aiAnalysis: null,
+        postDrafts: [{
+          draftId: 'draft-preview',
+          projectId: 'preview-1',
+          style: 'professional-announcement',
+          hook: 'Excited to share ' + ${JSON.stringify(projectName)} + '!',
+          body: 'Automated project analysis and direct LinkedIn publishing.',
+          hashtags: ['#TypeScript', '#React', '#DeveloperTools'],
+          githubUrl: null,
+          fullText: ${JSON.stringify(`Excited to share ${projectName}!\n\nProblem Statement: Automated project analysis, multi-page screenshots, and LinkedIn publishing.\n\nBuilt with TypeScript, React, and Tailwind CSS.`)},
+          characterCount: 95,
+          status: 'draft',
+          versions: [],
+          updatedAt: new Date().toISOString()
+        }],
+        githubHistory: [],
+        approvalRecords: [],
+        publishingHistory: [],
+        linkedinConnected: true,
+        linkedinMemberName: 'Developer Preview',
+        linkedinMemberUrn: 'urn:li:person:preview',
+        projectMedia: [],
+        integrations: [],
+        recentActivity: [],
+        pendingApprovals: [],
+        stats: { analysedProjects: 1, draftPosts: 1, pendingApprovals: 0, publishedPosts: 1 },
+        lastUpdated: new Date().toISOString()
+      };
+      return {
+        postMessage: function (msg) {
+          if (msg && msg.type === 'webview:ready') {
+            window.postMessage({ type: 'extension:state', payload: mockState }, '*');
+          } else if (msg && msg.type === 'webview:navigate' && msg.section) {
+            mockState = Object.assign({}, mockState, { activeSection: msg.section });
+            window.postMessage({ type: 'extension:state', payload: mockState }, '*');
+          } else if (msg && msg.type === 'webview:generatePost') {
+            mockState = Object.assign({}, mockState, { activeSection: 'post-studio' });
+            window.postMessage({ type: 'extension:state', payload: mockState }, '*');
+          } else if (msg && msg.type === 'webview:updateProjectDetails') {
+            var p = Object.assign({}, mockState.detectedProjects[0], {
+              developedBy: msg.developedBy || mockState.detectedProjects[0].developedBy,
+              teamCrew: msg.teamCrew || mockState.detectedProjects[0].teamCrew,
+              brainstorm: msg.brainstorm || mockState.detectedProjects[0].brainstorm
+            });
+            mockState = Object.assign({}, mockState, { detectedProjects: [p] });
+            window.postMessage({ type: 'extension:state', payload: mockState }, '*');
+          }
+        },
+        getState: function () { return {}; },
+        setState: function () {}
+      };
+    };
+  </script>
+  <script src="/index.js"></script>
+</body>
+</html>`);
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+      const addr = server.address();
+      if (addr && typeof addr !== 'string') {
+        return { url: `http://127.0.0.1:${addr.port}/`, close: () => server.close() };
+      }
+      server.close();
+    }
+  }
+
+  return null;
+}
+
+class SimpleCdpClient {
+  private ws: WebSocket;
+  private nextId = 1;
+  private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+
+  private constructor(ws: WebSocket) {
+    this.ws = ws;
+    ws.addEventListener('message', (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as { id?: number; result?: unknown; error?: { message?: string } };
+        if (typeof msg.id === 'number') {
+          const entry = this.pending.get(msg.id);
+          if (entry) {
+            this.pending.delete(msg.id);
+            if (msg.error) entry.reject(new Error(msg.error.message ?? 'CDP error'));
+            else entry.resolve(msg.result);
+          }
+        }
+      } catch {
+        // ignore events
+      }
+    });
+  }
+
+  public static async connect(wsUrl: string): Promise<SimpleCdpClient> {
+    const ws = new WebSocket(wsUrl);
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener('open', () => resolve(), { once: true });
+      ws.addEventListener('error', () => reject(new Error('CDP WebSocket connection failed')), { once: true });
+    });
+    return new SimpleCdpClient(ws);
+  }
+
+  public send<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    const id = this.nextId++;
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  public close(): void {
+    try {
+      this.ws.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function captureWebUrl(
+  url: string,
+  outDir: string,
+  onProgress?: (percent: number, stageText: string) => void,
+): Promise<{ screenshotPaths: string[]; videoPath?: string }> {
+  const browserPath = findBrowserExecutable();
+  if (!browserPath || typeof WebSocket === 'undefined') {
+    return { screenshotPaths: [] };
+  }
+
+  const profileDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dev2share-cdp-'));
+  const proc = childProcess.spawn(
+    browserPath,
+    [
+      '--headless=new',
+      '--disable-gpu',
+      '--no-sandbox',
+      '--remote-debugging-port=0',
+      '--window-size=1440,900',
+      `--user-data-dir=${profileDir}`,
+      'about:blank',
+    ],
+    { stdio: ['ignore', 'ignore', 'pipe'] },
+  );
+
+  let cdp: SimpleCdpClient | null = null;
+  const screenshotPaths: string[] = [];
+
+  try {
+    const debugPort = await new Promise<number>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Browser launch timeout')), 6000);
+      let buf = '';
+      proc.stderr.on('data', (chunk) => {
+        buf += String(chunk);
+        const match = buf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//);
+        if (match) {
+          clearTimeout(timer);
+          resolve(Number(match[1]));
+        }
+      });
+      proc.once('exit', () => {
+        clearTimeout(timer);
+        reject(new Error('Browser exited prematurely'));
+      });
+    });
+
+    const targets = (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()) as Array<{
+      type: string;
+      webSocketDebuggerUrl?: string;
+    }>;
+    const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+    if (!pageTarget?.webSocketDebuggerUrl) {
+      return { screenshotPaths: [] };
+    }
+
+    cdp = await SimpleCdpClient.connect(pageTarget.webSocketDebuggerUrl);
+    onProgress?.(35, 'Loading project UI for screenshot capture...');
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    await cdp.send('Page.navigate', { url });
+    await new Promise((r) => setTimeout(r, 1500));
+    onProgress?.(45, 'Capturing project screenshots...');
+
+    const MAX_SCREENSHOTS = 8;
+    const videoFrames: string[] = [];
+    const usedNames = new Set<string>();
+    const makeSafeName = (raw: string, fallback: string): string => {
+      const cleaned = raw.replace(/[<>:"/\\|?*]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 32) || fallback;
+      let name = `${cleaned}.png`;
+      let n = 2;
+      while (usedNames.has(name.toLowerCase())) {
+        name = `${cleaned} (${n}).png`;
+        n++;
+      }
+      usedNames.add(name.toLowerCase());
+      return name;
+    };
+
+    // 1. Discover initial page title/tab name, same-origin routes, and SPA nav/tab buttons
+    const discovered = await cdp.send<{
+      result?: { value?: { firstTabLabel: string; links: Array<{ url: string; label: string }>; tabCount: number } };
+    }>('Runtime.evaluate', {
+      returnByValue: true,
+      expression: `(() => {
+        const origin = window.location.origin;
+        const currentPath = window.location.pathname;
+        const seen = new Set([currentPath]);
+        const links = [];
+        for (const a of Array.from(document.querySelectorAll('a[href]'))) {
+          try {
+            const u = new URL(a.href, origin);
+            if (u.origin !== origin) continue;
+            if (seen.has(u.pathname)) continue;
+            if (/\\.(png|jpg|jpeg|gif|svg|pdf|zip|css|js)$/i.test(u.pathname)) continue;
+            seen.add(u.pathname);
+            const rawText = (a.textContent || '').trim();
+            const pathLabel = u.pathname.replace(/^\\/+|\\/+$/g, '').replace(/[-_]+/g, ' ');
+            const label = rawText || pathLabel || 'Page';
+            links.push({ url: u.toString(), label });
+          } catch {}
+        }
+        const tabButtons = Array.from(document.querySelectorAll('nav button, aside nav button, [role="tab"]'));
+        const firstTabLabel = (tabButtons[0]?.textContent || '').trim() || document.title || 'Home Page';
+        return { firstTabLabel, links: links.slice(0, 7), tabCount: tabButtons.length };
+      })()`,
+    });
+
+    const firstLabel = discovered.result?.value?.firstTabLabel || 'Home Page';
+    const routeLinks = discovered.result?.value?.links ?? [];
+    const tabCount = discovered.result?.value?.tabCount ?? 0;
+
+    // 2. Capture landing/home page
+    const heroShot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+    const heroPath = path.join(outDir, makeSafeName(routeLinks.length > 0 ? 'Home Page' : firstLabel, 'Home Page'));
+    await fs.writeFile(heroPath, Buffer.from(heroShot.data, 'base64'));
+    screenshotPaths.push(heroPath);
+    videoFrames.push(heroShot.data);
+
+    if (routeLinks.length > 0) {
+      for (let i = 0; i < routeLinks.length && screenshotPaths.length < MAX_SCREENSHOTS; i++) {
+        const route = routeLinks[i];
+        await cdp.send('Page.navigate', { url: route.url });
+        await new Promise((r) => setTimeout(r, 1000));
+        const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+        const shotPath = path.join(outDir, makeSafeName(route.label, `Page ${screenshotPaths.length + 1}`));
+        await fs.writeFile(shotPath, Buffer.from(shot.data, 'base64'));
+        screenshotPaths.push(shotPath);
+        videoFrames.push(shot.data);
+        onProgress?.(Math.min(72, 48 + i * 5), `Captured ${path.basename(shotPath)}...`);
+      }
+    } else if (tabCount > 1) {
+      for (let i = 1; i < tabCount && screenshotPaths.length < MAX_SCREENSHOTS; i++) {
+        const labelRes = await cdp.send<{ result?: { value?: string } }>('Runtime.evaluate', {
+          returnByValue: true,
+          expression: `(() => {
+            const btns = Array.from(document.querySelectorAll('nav button, aside nav button, [role="tab"]'));
+            const b = btns[${i}];
+            if (!b) return '';
+            b.click();
+            return (b.textContent || '').trim();
+          })()`,
+        });
+        await new Promise((r) => setTimeout(r, 700));
+        const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+        const shotPath = path.join(
+          outDir,
+          makeSafeName(labelRes.result?.value || `View ${i + 1}`, `View ${i + 1}`),
+        );
+        await fs.writeFile(shotPath, Buffer.from(shot.data, 'base64'));
+        screenshotPaths.push(shotPath);
+        videoFrames.push(shot.data);
+        onProgress?.(Math.min(72, 48 + i * 8), `Captured ${path.basename(shotPath)}...`);
+      }
+    }
+
+    // If still only 1 page (single-page site), capture scrolled + mobile responsive views
+    if (screenshotPaths.length === 1) {
+      await cdp.send('Runtime.evaluate', {
+        expression: `window.scrollTo({ top: Math.max(200, document.body.scrollHeight * 0.45), behavior: 'instant' });`,
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      const scrollShot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+      const scrollPath = path.join(outDir, makeSafeName('Scrolled View', 'Scrolled View'));
+      await fs.writeFile(scrollPath, Buffer.from(scrollShot.data, 'base64'));
+      screenshotPaths.push(scrollPath);
+      videoFrames.push(scrollShot.data);
+
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 2,
+        mobile: true,
+      });
+      await cdp.send('Runtime.evaluate', { expression: `window.scrollTo(0, 0);` });
+      await new Promise((r) => setTimeout(r, 350));
+      const mobileShot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+      const mobilePath = path.join(outDir, makeSafeName('Mobile View', 'Mobile View'));
+      await fs.writeFile(mobilePath, Buffer.from(mobileShot.data, 'base64'));
+      screenshotPaths.push(mobilePath);
+      await cdp.send('Emulation.clearDeviceMetricsOverride');
+    }
+
+    // Record full-process interactive walkthrough (~24s: 48 frames x 500ms)
+    onProgress?.(78, 'Recording full-process walkthrough demo video...');
+    await cdp.send('Page.navigate', { url });
+    await new Promise((r) => setTimeout(r, 900));
+
+    type CaptionedFrame = { data: string; caption: string; isPng?: boolean };
+    const interactiveFrames: CaptionedFrame[] = [];
+    const captureFrame = async (caption: string, repeat = 2) => {
+      const f = await cdp!.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 80 });
+      for (let r = 0; r < repeat; r++) {
+        interactiveFrames.push({ data: f.data, caption });
+      }
+    };
+
+    if (tabCount > 1) {
+      // Extension / Tabbed SPA workflow: cover every tab, scroll area, and interactive step
+      await captureFrame('1/5 Project Analysis: Scans your project & checks for sensitive data', 3);
+      await cdp.send('Runtime.evaluate', {
+        expression: `window.scrollTo({ top: document.body.scrollHeight * 0.45, behavior: 'instant' });`,
+      });
+      await new Promise((r) => setTimeout(r, 250));
+      await captureFrame('1/5 Project Analysis: Detects technologies, highlights & readiness', 3);
+
+      // Click Edit if available
+      await cdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          const editBtn = Array.from(document.querySelectorAll('button')).find(b => /edit/i.test(b.textContent || ''));
+          if (editBtn) editBtn.click();
+        })()`,
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      await captureFrame('2/5 Customize & Media: Edit project details or choose screenshots/video', 3);
+
+      // Scroll to Media Gallery & Generate LinkedIn Post button, then click Generate LinkedIn Post
+      await cdp.send('Runtime.evaluate', { expression: `window.scrollTo({ top: document.body.scrollHeight * 0.85, behavior: 'instant' });` });
+      await new Promise((r) => setTimeout(r, 250));
+      await captureFrame('2/5 Media Gallery: Auto-captures screenshots & walkthrough video', 3);
+
+      await cdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          const genBtn = Array.from(document.querySelectorAll('button')).find(b => /generate linkedin post/i.test(b.textContent || ''));
+          if (genBtn) genBtn.click();
+        })()`,
+      });
+      await new Promise((r) => setTimeout(r, 500));
+      await captureFrame('3/5 Post Studio: Generates clear, everyday-language LinkedIn updates', 4);
+
+      // Click Edit Preview on Preview & Publish to show live editing
+      await cdp.send('Runtime.evaluate', {
+        expression: `(() => {
+          const epBtn = Array.from(document.querySelectorAll('button')).find(b => /edit preview/i.test(b.textContent || ''));
+          if (epBtn) epBtn.click();
+        })()`,
+      });
+      await new Promise((r) => setTimeout(r, 350));
+      await captureFrame('4/5 Review & Edit: Full control to refine text before sharing', 3);
+
+      // Scroll down to Approve & Publish button
+      await cdp.send('Runtime.evaluate', { expression: `window.scrollTo({ top: document.body.scrollHeight * 0.65, behavior: 'instant' });` });
+      await new Promise((r) => setTimeout(r, 300));
+      await captureFrame('4/5 Explicit Approval: Nothing posts until you click Approve & Publish', 4);
+
+      // Visit remaining navigation tabs so every section of the extension is shown
+      for (let t = 2; t < Math.min(tabCount, 6); t++) {
+        const tabLabel = await cdp.send<{ result?: { value?: string } }>('Runtime.evaluate', {
+          returnByValue: true,
+          expression: `(() => {
+            const btns = Array.from(document.querySelectorAll('nav button, aside nav button, [role="tab"]'));
+            const b = btns[${t}];
+            if (!b) return '';
+            b.click();
+            window.scrollTo(0, 0);
+            return (b.textContent || '').trim();
+          })()`,
+        });
+        await new Promise((r) => setTimeout(r, 400));
+        const label = tabLabel.result?.value || `Section ${t + 1}`;
+        await captureFrame(`5/5 ${label}: Manage account, settings & publishing history`, 3);
+        await cdp.send('Runtime.evaluate', {
+          expression: `window.scrollTo({ top: document.body.scrollHeight * 0.55, behavior: 'instant' });`,
+        });
+        await new Promise((r) => setTimeout(r, 250));
+        await captureFrame(`5/5 ${label}: Complete overview & activity records`, 2);
+      }
+    } else {
+      // Website / Web App: walk through hero, full-page sections, discovered sub-pages, and mobile view
+      await captureFrame('1/4 Website Overview: Landing page & main value proposition', 4);
+      const webScrollSteps = [
+        { ratio: 0.22, caption: '2/4 Features & Sections: Core capabilities & highlights' },
+        { ratio: 0.45, caption: '2/4 Interactive Content: Detailed workflow & user experience' },
+        { ratio: 0.7, caption: '2/4 Details & Resources: Supporting sections across the page' },
+        { ratio: 0.95, caption: '2/4 Footer & Actions: Links, contact & next steps' },
+      ];
+      for (const step of webScrollSteps) {
+        await cdp.send('Runtime.evaluate', {
+          expression: `window.scrollTo({ top: document.body.scrollHeight * ${step.ratio}, behavior: 'instant' });`,
+        });
+        await new Promise((r) => setTimeout(r, 250));
+        await captureFrame(step.caption, 4);
+      }
+
+      for (let idx = 0; idx < videoFrames.length; idx++) {
+        const cap =
+          idx === videoFrames.length - 1 && screenshotPaths.some((p) => p.includes('Mobile'))
+            ? '4/4 Responsive Design: Works cleanly on mobile & desktop screens'
+            : `3/4 Page Walkthrough (${idx + 1}/${videoFrames.length}): Exploring all site pages`;
+        for (let r = 0; r < 3; r++) {
+          interactiveFrames.push({ data: videoFrames[idx], caption: cap, isPng: true });
+        }
+      }
+    }
+
+    // Pad up to 48 frames (24 seconds at 500ms/frame) if needed, or cap at 52 frames (26s)
+    const fallbackPool: CaptionedFrame[] = [
+      ...interactiveFrames,
+      ...videoFrames.map((data, i) => ({
+        data,
+        caption: `Walkthrough View ${i + 1}: Complete overview of features & pages`,
+        isPng: true,
+      })),
+    ];
+    const scrollSteps = [0, 0.25, 0.5, 0.75, 0.95];
+    let stepIdx = 0;
+    while (fallbackPool.length < 48) {
+      const ratio = scrollSteps[stepIdx % scrollSteps.length];
+      stepIdx++;
+      await cdp.send('Runtime.evaluate', {
+        expression: `window.scrollTo({ top: document.body.scrollHeight * ${ratio}, behavior: 'instant' });`,
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      const frame = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 78 });
+      fallbackPool.push({
+        data: frame.data,
+        caption: 'Complete Walkthrough: Exploring every section from top to bottom',
+      });
+    }
+    const finalFrames = fallbackPool.slice(0, 52);
+
+    const webmEval = await cdp.send<{ result?: { value?: string } }>('Runtime.evaluate', {
+      awaitPromise: true,
+      returnByValue: true,
+      expression: `(async () => {
+        const frames = ${JSON.stringify(finalFrames)};
+        const canvas = document.createElement('canvas');
+        canvas.width = 1280;
+        canvas.height = 720;
+        const ctx = canvas.getContext('2d');
+        if (!ctx || typeof MediaRecorder === 'undefined') return '';
+        const stream = canvas.captureStream(10);
+        const chunks = [];
+        const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+        recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+        const done = new Promise((res) => { recorder.onstop = res; });
+        recorder.start();
+        for (let i = 0; i < frames.length; i++) {
+          const item = frames[i];
+          const img = new Image();
+          const prefix = item.isPng ? 'data:image/png;base64,' : 'data:image/jpeg;base64,';
+          await new Promise((r) => { img.onload = r; img.src = prefix + item.data; });
+          ctx.drawImage(img, 0, 0, 1280, 720);
+          if (item.caption) {
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+            ctx.fillRect(32, 652, 1216, 48);
+            ctx.strokeStyle = 'rgba(99, 102, 241, 0.65)';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(32, 652, 1216, 48);
+            ctx.fillStyle = '#F8FAFC';
+            ctx.font = '600 18px Inter, Segoe UI, system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(item.caption, 640, 676, 1180);
+          }
+          await new Promise((r) => setTimeout(r, 500));
+        }
+        recorder.stop();
+        await done;
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        const reader = new FileReader();
+        return await new Promise((res) => {
+          reader.onloadend = () => res(String(reader.result || '').split(',')[1] || '');
+          reader.readAsDataURL(blob);
+        });
+      })()`,
+    });
+
+    let videoPath: string | undefined;
+    const b64Video = webmEval.result?.value;
+    if (b64Video && b64Video.length > 64) {
+      videoPath = path.join(outDir, 'Working Demo (Full Walkthrough).webm');
+      await fs.writeFile(videoPath, Buffer.from(b64Video, 'base64'));
+      onProgress?.(92, 'Finalizing Media Gallery assets...');
+    }
+
+    return { screenshotPaths, videoPath };
+  } catch {
+    return { screenshotPaths };
+  } finally {
+    cdp?.close();
+    try {
+      proc.kill();
+    } catch {
+      // ignore
+    }
+    await fs.rm(profileDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function captureDesktopScreenshotWindows(outDir: string, fileName: string): Promise<string | undefined> {
+  if (process.platform !== 'win32') return undefined;
+  const targetPath = path.join(outDir, fileName);
+  const script = `
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+$bmp.Save('${targetPath.replace(/'/g, "''")}', [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose()
+$bmp.Dispose()
+`.trim();
+
+  return new Promise((resolve) => {
+    childProcess.execFile(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { timeout: 4000 },
+      (err) => {
+        resolve(!err && existsSync(targetPath) ? targetPath : undefined);
+      },
+    );
+  });
+}
+
+/**
+ * Automatically captures multiple screenshots and a 10-second demo video for websites/extensions.
+ */
+export async function autoCaptureProjectMedia(
+  workspacePath: string,
+  onProgress?: (percent: number, stageText: string) => void,
+): Promise<ProjectMediaItem[]> {
+  const outDir = path.join(
+    os.tmpdir(),
+    `dev2share-capture-${crypto.createHash('sha1').update(workspacePath).digest('hex').slice(0, 10)}`,
+  );
+  await fs.mkdir(outDir, { recursive: true });
+
+  const captured: ProjectMediaItem[] = [];
+  let staticServer: { url: string; close: () => void } | null = null;
+
+  try {
+    const runningUrl = await probeRunningDevServer();
+    let targetUrl = runningUrl;
+    if (!targetUrl) {
+      staticServer = await startStaticPreviewServer(workspacePath);
+      targetUrl = staticServer?.url ?? null;
+    }
+
+    if (targetUrl) {
+      const { screenshotPaths, videoPath } = await captureWebUrl(targetUrl, outDir, onProgress);
+      for (const shotPath of screenshotPaths) {
+        if (existsSync(shotPath)) {
+          captured.push({
+            id: crypto.createHash('sha1').update(`captured:${shotPath}`).digest('hex').slice(0, 12),
+            name: path.basename(shotPath),
+            kind: 'image',
+            source: 'uploaded',
+            filePath: shotPath,
+            previewUri: '',
+            selected: true,
+          });
+        }
+      }
+      if (videoPath && existsSync(videoPath)) {
+        captured.push({
+          id: crypto.createHash('sha1').update(`captured:${videoPath}`).digest('hex').slice(0, 12),
+          name: path.basename(videoPath),
+          kind: 'video',
+          source: 'uploaded',
+          filePath: videoPath,
+          previewUri: '',
+          selected: screenshotPaths.length === 0,
+        });
+      }
+    } else {
+      const ideShot = await captureDesktopScreenshotWindows(outDir, 'ide-screenshot.png');
+      if (ideShot) {
+        captured.push({
+          id: crypto.createHash('sha1').update(`captured:${ideShot}`).digest('hex').slice(0, 12),
+          name: path.basename(ideShot),
+          kind: 'image',
+          source: 'uploaded',
+          filePath: ideShot,
+          previewUri: '',
+          selected: true,
+        });
+      }
+    }
+  } finally {
+    staticServer?.close();
+  }
+
+  return captured;
+}

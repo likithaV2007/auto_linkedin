@@ -1,6 +1,6 @@
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
-export const SUPPORTED_LINKEDIN_API_VERSION = '202501';
+export const SUPPORTED_LINKEDIN_API_VERSION = '202610';
 export const DEFAULT_LINKEDIN_CLIENT_ID = '77k8bb71e75o8y';
 
 export interface Dev2LinkedInConfig {

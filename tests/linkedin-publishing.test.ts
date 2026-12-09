@@ -248,4 +248,19 @@ describe('LinkedIn Publishing Engine (Milestone 10)', () => {
       timeoutSvc.publishPost({ projectId: 'p1', accessToken: 't', authorUrn, commentary, visibility: 'PUBLIC', approval }),
     ).rejects.toMatchObject({ code: 'network_timeout' });
   });
+
+  it('revokes/deletes a published post via LinkedIn Posts API', async () => {
+    let calledMethod = '';
+    let calledUrl = '';
+    const fetcher = (async (url: string, init?: RequestInit) => {
+      calledUrl = url;
+      calledMethod = init?.method ?? 'GET';
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+
+    const svc = new LinkedInPostsService('202501', fetcher);
+    await svc.deletePost({ accessToken: 'tok', postId: 'urn:li:share:999' });
+    expect(calledMethod).toBe('DELETE');
+    expect(calledUrl).toContain(encodeURIComponent('urn:li:share:999'));
+  });
 });

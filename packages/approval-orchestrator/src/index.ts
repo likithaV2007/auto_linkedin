@@ -218,6 +218,17 @@ export class HistoryManager {
     return [...this.items];
   }
 
+  public get(id: string): PublishingHistoryRecord | undefined {
+    return this.items.find((item) => item.id === id);
+  }
+
+  public markRevoked(id: string): PublishingHistoryRecord | null {
+    const target = this.items.find((item) => item.id === id);
+    if (!target) return null;
+    target.lifecycleStatus = 'Revoked';
+    return target;
+  }
+
   public exportSnapshot(): { schemaVersion: number; items: PublishingHistoryRecord[] } {
     return {
       schemaVersion: 1,

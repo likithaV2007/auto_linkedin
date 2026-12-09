@@ -18,10 +18,14 @@ const vscode = getVsCodeApi();
 export function App(): React.ReactElement {
   const [state, setState] = useState<DashboardState | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadingText, setLoadingText] = useState<string>('Loading Dev2Share...');
+  const [loadingProgress, setLoadingProgress] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
   const [postStyle, setPostStyle] = useState<PostStyle>('professional-announcement');
   const [draftText, setDraftText] = useState<string>('');
+  const [projectName, setProjectName] = useState<string>('');
   const [developedBy, setDevelopedBy] = useState<string>('');
+  const [teamCrew, setTeamCrew] = useState<string>('');
   const [brainstorm, setBrainstorm] = useState<string>('');
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
 
@@ -36,7 +40,9 @@ export function App(): React.ReactElement {
           msg.payload.detectedProjects.find((p) => p.projectId === msg.payload.selectedProjectId) ??
           msg.payload.detectedProjects[0];
         if (proj) {
+          setProjectName(proj.projectName ?? '');
           setDevelopedBy(proj.developedBy ?? '');
+          setTeamCrew(proj.teamCrew ?? '');
           setBrainstorm(proj.brainstorm ?? proj.readmeSummary ?? proj.description ?? '');
         }
         if (msg.payload.postDrafts.length > 0) {
@@ -47,6 +53,12 @@ export function App(): React.ReactElement {
         setError(null);
       } else if (msg.type === 'extension:loading') {
         setIsLoading(msg.isLoading);
+        if (msg.statusText) {
+          setLoadingText(msg.statusText);
+        }
+        if (typeof msg.progress === 'number') {
+          setLoadingProgress(msg.progress);
+        }
       } else if (msg.type === 'extension:error') {
         setError(msg.message);
         setIsLoading(false);
@@ -97,7 +109,9 @@ export function App(): React.ReactElement {
     vscode.postMessage({
       type: 'webview:updateProjectDetails',
       projectId: selectedProject.projectId,
+      projectName,
       developedBy,
+      teamCrew,
       brainstorm,
     });
   };
@@ -111,10 +125,37 @@ export function App(): React.ReactElement {
   };
 
   return (
-    <div className="min-h-screen bg-surface text-fg flex flex-col md:flex-row">
+    <div className="relative min-h-screen bg-surface text-fg flex flex-col md:flex-row">
+      {isLoading && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-50 bg-surface/80 backdrop-blur-sm flex items-center justify-center p-6"
+        >
+          <div className="rounded-2xl border border-purple/40 bg-panel px-8 py-6 text-center space-y-3.5 shadow-2xl shadow-purple/20 max-w-sm w-full">
+            <div className="h-9 w-9 mx-auto rounded-full border-[3px] border-purple border-t-transparent animate-spin" />
+            <div className="space-y-1">
+              <div className="flex items-center justify-center gap-2">
+                <p className="text-sm font-semibold text-fg">Analysing Project</p>
+                <span className="rounded-full bg-purple/20 border border-purple/40 px-2 py-0.5 text-xs font-bold text-purpleSoft tabular-nums">
+                  {loadingProgress}%
+                </span>
+              </div>
+              <p className="text-xs text-muted">{loadingText}</p>
+            </div>
+            <div className="w-full h-2 rounded-full bg-surface overflow-hidden border border-border">
+              <div
+                className="h-full bg-gradient-to-r from-purple to-indigo-500 transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(0, loadingProgress))}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
       <Sidebar
         productName={state.productName}
         version={state.extensionVersion}
+        logoUri={state.extensionLogoUri}
         activeSection={activeNav.id}
         linkedinConnected={state.linkedinConnected}
         linkedinMemberName={state.linkedinMemberName}
@@ -127,6 +168,7 @@ export function App(): React.ReactElement {
           hasProject={Boolean(selectedProject)}
           linkedinConnected={state.linkedinConnected}
           linkedinMemberName={state.linkedinMemberName}
+          linkedinAvatarUrl={state.linkedinAvatarUrl}
           onAnalyseProject={() => vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' })}
           onOpenAccount={() => navigate('linkedin-settings')}
         />
@@ -146,9 +188,13 @@ export function App(): React.ReactElement {
             projects={state.detectedProjects}
             selectedProject={selectedProject}
             media={state.projectMedia}
+            projectName={projectName}
             developedBy={developedBy}
+            teamCrew={teamCrew}
             brainstorm={brainstorm}
+            onChangeProjectName={setProjectName}
             onChangeDevelopedBy={setDevelopedBy}
+            onChangeTeamCrew={setTeamCrew}
             onChangeBrainstorm={setBrainstorm}
             onSelectProject={(projectId) => vscode.postMessage({ type: 'webview:selectProject', projectId })}
             onSaveDetails={saveProjectDetails}
@@ -172,6 +218,7 @@ export function App(): React.ReactElement {
             media={state.projectMedia}
             linkedinConnected={state.linkedinConnected}
             linkedinMemberName={state.linkedinMemberName}
+            linkedinAvatarUrl={state.linkedinAvatarUrl}
             isPublishing={isPublishing}
             onChangeDraftText={setDraftText}
             onChangePostStyle={setPostStyle}
@@ -207,10 +254,13 @@ export function App(): React.ReactElement {
             linkedinConnected={state.linkedinConnected}
             linkedinMemberName={state.linkedinMemberName}
             linkedinMemberUrn={state.linkedinMemberUrn}
+            linkedinAvatarUrl={state.linkedinAvatarUrl}
             publishingHistory={state.publishingHistory}
             onSignIn={() => vscode.postMessage({ type: 'webview:signInWithLinkedIn' })}
             onDisconnect={() => vscode.postMessage({ type: 'webview:disconnectLinkedIn' })}
             onGoToPostStudio={() => navigate('post-studio')}
+            onRevokePost={(historyId) => vscode.postMessage({ type: 'webview:revokePost', historyId })}
+            onRetakePost={(historyId) => vscode.postMessage({ type: 'webview:retakePost', historyId })}
           />
         )}
       </main>

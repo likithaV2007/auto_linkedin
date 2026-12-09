@@ -1,9 +1,14 @@
 .vscode/**
+.env
+.env.*
+**/.env*
 src/**
 node_modules/**
 tsconfig.json
 esbuild.config.mjs
-**/*.map
 **/*.ts
 *.vsix
 !dist/**
+!media/**
+**/*.map
+dist/**/*.map

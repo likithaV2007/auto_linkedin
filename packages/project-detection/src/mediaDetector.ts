@@ -6,7 +6,8 @@ import { DEFAULT_IGNORED_DIRS, isSafePath, isSymlink } from './security';
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg']);
 const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.m4v']);
-const LOGO_HINT_RE = /(?:logo|icon|brand|app-icon|emblem)/i;
+const LOGO_HINT_RE = /(?:logo|brand|app-icon|emblem)/i;
+const IGNORED_ICON_SVG_RE = /^(?:icon|favicon)\.svg$/i;
 const SECRET_FILE_RE = /(?:\.env|\.pem|\.key|\.p12|\.pfx|id_rsa|credentials|secrets)/i;
 
 export const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -177,6 +178,7 @@ export async function detectProjectMedia(
 
       const ext = path.extname(entry.name).toLowerCase();
       if (!IMAGE_EXTS.has(ext) && !VIDEO_EXTS.has(ext)) continue;
+      if (IGNORED_ICON_SVG_RE.test(entry.name)) continue;
 
       const fullPath = path.join(currentDir, entry.name);
       const check = await validateMediaFile(fullPath);

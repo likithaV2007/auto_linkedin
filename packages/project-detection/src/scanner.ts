@@ -88,10 +88,14 @@ export async function scanWorkspace(
       const gitRemote = localGit.remote ?? rootGit.remote;
 
       const projectName = primary.projectName ?? path.basename(currentDir);
-      const stackParts = [...frameworks, ...languages].filter(Boolean);
-      const stackText = stackParts.length > 0 ? ` using ${stackParts.join(', ')}` : '';
+      const stackParts = [...frameworks, ...languages].filter(
+        (s) => s && s.toLowerCase() !== 'monorepo',
+      );
+      const stackText = stackParts.length > 0 ? ` built with ${stackParts.join(', ')}` : '';
       const summaryText = readmeSummary || primary.description || '';
-      const brainstorm = `${projectName} is a ${primary.projectType} project built${stackText}.${summaryText ? ` ${summaryText}` : ''}`;
+      const brainstorm = summaryText
+        ? summaryText
+        : `${projectName} is a ${primary.projectType} project${stackText} designed to make everyday workflows simpler and faster.`;
 
       let confidence = Math.max(...detections.map((d) => d.confidenceBoost));
       if (readmeSummary) confidence = Math.min(100, confidence + 10);

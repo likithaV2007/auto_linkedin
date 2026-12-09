@@ -8,6 +8,7 @@ interface TopHeaderProps {
   hasProject: boolean;
   linkedinConnected: boolean;
   linkedinMemberName: string | null;
+  linkedinAvatarUrl?: string | null;
   onAnalyseProject: () => void;
   onOpenAccount: () => void;
 }
@@ -17,6 +18,7 @@ export function TopHeader({
   hasProject,
   linkedinConnected,
   linkedinMemberName,
+  linkedinAvatarUrl,
   onAnalyseProject,
   onOpenAccount,
 }: TopHeaderProps): React.ReactElement {
@@ -44,9 +46,17 @@ export function TopHeader({
           onClick={onOpenAccount}
           className="inline-flex items-center gap-2 rounded-xl border border-border bg-panel hover:bg-elevated px-3 py-1.5 text-xs transition-colors"
         >
-          <span className="h-5 w-5 rounded-md bg-linkedin flex items-center justify-center shrink-0">
-            <LinkedInIcon className="h-3.5 w-3.5 text-white" />
-          </span>
+          {linkedinConnected && linkedinAvatarUrl ? (
+            <img
+              src={linkedinAvatarUrl}
+              alt={linkedinMemberName ?? 'LinkedIn profile'}
+              className="h-6 w-6 rounded-full object-cover border border-linkedin/40 shrink-0"
+            />
+          ) : (
+            <span className="h-5 w-5 rounded-md bg-linkedin flex items-center justify-center shrink-0">
+              <LinkedInIcon className="h-3.5 w-3.5 text-white" />
+            </span>
+          )}
           <span className="text-left">
             <span className="block text-[11px] font-medium text-fg leading-tight">
               {linkedinConnected ? (linkedinMemberName ?? 'LinkedIn Member') : 'LinkedIn'}

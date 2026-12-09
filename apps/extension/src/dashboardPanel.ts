@@ -47,6 +47,8 @@ import {
 } from '@dev2linkedin/approval-orchestrator';
 import type { CompletionEngine } from '@dev2linkedin/completion-engine';
 import { detectWorkspaceInfo } from './workspace';
+import { autoCaptureProjectMedia } from './mediaCapture';
+import { IdeCompatibilityAdapter } from './ideAdapter';
 import type { ExtensionLogger } from './logger';
 
 export class DashboardPanelManager implements vscode.Disposable {
@@ -63,6 +65,11 @@ export class DashboardPanelManager implements vscode.Disposable {
   private linkedinAccessToken: string | null = null;
   private linkedinMemberName: string | null = null;
   private linkedinMemberUrn: string | null = null;
+  private linkedinAvatarUrl: string | null = null;
+  private isAnalysing = false;
+  private loadingStatusText = 'Scanning project files, logo, and tech stack...';
+  private loadingProgress = 0;
+  private activeRefreshPromise: Promise<ProjectManifest[]> | null = null;
   private readonly idempotencyManager = new IdempotencyManager();
   private readonly identityService = new MemberIdentityService();
   private readonly tokenExpiry = new TokenExpiryManager();
@@ -72,6 +79,7 @@ export class DashboardPanelManager implements vscode.Disposable {
   private readonly approvalRepo = new ApprovalRepository();
   private readonly approvalService = new ApprovalService(this.approvalRepo);
   private readonly publishingHistory = new HistoryManager();
+  private readonly ideAdapter = new IdeCompatibilityAdapter();
   private readonly securityScanner = new SecurityScanner();
   private readonly securityCache = new SecurityScanCache();
   private readonly disposables: vscode.Disposable[] = [];
@@ -84,6 +92,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       activeSection: NavSectionId;
       linkedinConnected: boolean;
       linkedinMemberName: string | null;
+      projectName: string | null;
     }) => void,
   ) {
     const savedHistory = this.context.globalState?.get<unknown>('dev2linkedin.publishingHistory');
@@ -109,6 +118,7 @@ export class DashboardPanelManager implements vscode.Disposable {
 
     const webviewDistUri = vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview');
     const localRoots: vscode.Uri[] = [
+      this.context.extensionUri,
       webviewDistUri,
       vscode.Uri.file(os.homedir()),
       vscode.Uri.file(path.parse(os.homedir()).root),
@@ -148,28 +158,102 @@ export class DashboardPanelManager implements vscode.Disposable {
     this.panel.webview.html = this.getHtmlForWebview(this.panel.webview, webviewDistUri);
   }
 
-  public async refreshProjects(): Promise<ProjectManifest[]> {
-    const workspace = detectWorkspaceInfo();
-    if (!workspace.available || !workspace.path) {
-      this.detectedProjects = [];
-      this.selectedProjectId = null;
-      this.refreshState();
-      return [];
+  public async refreshProjects(options: { autoCapture?: boolean } = {}): Promise<ProjectManifest[]> {
+    if (this.activeRefreshPromise) {
+      return this.activeRefreshPromise;
     }
 
-    const trusted = vscode.workspace.isTrusted ?? true;
-    const rawProjects = await scanWorkspace(workspace.path, workspace.name ?? 'workspace', {
-      trusted,
-    });
-    this.detectedProjects = this.aggregateToMainProject(rawProjects, workspace.name);
-    if (
-      this.detectedProjects.length > 0 &&
-      !this.detectedProjects.some((p) => p.projectId === this.selectedProjectId)
-    ) {
-      this.selectedProjectId = this.detectedProjects[0].projectId;
-    }
-    this.refreshState();
-    return this.detectedProjects;
+    const run = async (): Promise<ProjectManifest[]> => {
+      const workspace = detectWorkspaceInfo();
+      if (!workspace.available || !workspace.path) {
+        this.detectedProjects = [];
+        this.selectedProjectId = null;
+        this.isAnalysing = false;
+        this.refreshState();
+        return [];
+      }
+
+      this.isAnalysing = true;
+      this.loadingProgress = 10;
+      this.loadingStatusText = 'Scanning project files, logo, and tech stack...';
+      this.postMessage({
+        type: 'extension:loading',
+        isLoading: true,
+        statusText: this.loadingStatusText,
+        progress: this.loadingProgress,
+      });
+
+      try {
+        const trusted = vscode.workspace.isTrusted ?? true;
+        const rawProjects = await scanWorkspace(workspace.path, workspace.name ?? 'workspace', {
+          trusted,
+        });
+        this.detectedProjects = this.aggregateToMainProject(rawProjects, workspace.name);
+        if (
+          this.detectedProjects.length > 0 &&
+          !this.detectedProjects.some((p) => p.projectId === this.selectedProjectId)
+        ) {
+          this.selectedProjectId = this.detectedProjects[0].projectId;
+        }
+
+        this.loadingProgress = 25;
+        this.loadingStatusText = 'Analysing frameworks, dependencies & highlights...';
+        this.postMessage({
+          type: 'extension:loading',
+          isLoading: true,
+          statusText: this.loadingStatusText,
+          progress: this.loadingProgress,
+        });
+
+        if (options.autoCapture) {
+          this.loadingProgress = 30;
+          this.loadingStatusText = 'Capturing multi-page screenshots and 10s demo video...';
+          this.postMessage({
+            type: 'extension:loading',
+            isLoading: true,
+            statusText: this.loadingStatusText,
+            progress: this.loadingProgress,
+          });
+          try {
+            const captured = await autoCaptureProjectMedia(workspace.path, (percent, stageText) => {
+              this.loadingProgress = percent;
+              this.loadingStatusText = stageText;
+              this.postMessage({
+                type: 'extension:loading',
+                isLoading: true,
+                statusText: stageText,
+                progress: percent,
+              });
+            });
+            const nonCaptured = this.uploadedMedia.filter(
+              (m) => !m.filePath.includes('dev2share-capture-'),
+            );
+            this.uploadedMedia = [...captured, ...nonCaptured];
+          } catch (err) {
+            this.logger.warn('Auto media capture skipped', err);
+          }
+        }
+
+        this.loadingProgress = 100;
+        this.loadingStatusText = 'Media Gallery ready!';
+        this.postMessage({
+          type: 'extension:loading',
+          isLoading: true,
+          statusText: this.loadingStatusText,
+          progress: 100,
+        });
+      } finally {
+        this.isAnalysing = false;
+        this.loadingProgress = 0;
+        this.activeRefreshPromise = null;
+        this.refreshState();
+      }
+
+      return this.detectedProjects;
+    };
+
+    this.activeRefreshPromise = run();
+    return this.activeRefreshPromise;
   }
 
   private aggregateToMainProject(
@@ -185,10 +269,14 @@ export class DashboardPanelManager implements vscode.Disposable {
     const allMedia = projects.flatMap((p) => p.media ?? []);
 
     const displayName = workspaceName || rootProject.projectName;
-    const stackParts = [...allFrameworks, ...allLanguages].filter(Boolean);
-    const stackText = stackParts.length > 0 ? ` using ${stackParts.join(', ')}` : '';
+    const stackParts = [...allFrameworks, ...allLanguages].filter(
+      (s) => s && s.toLowerCase() !== 'monorepo',
+    );
+    const stackText = stackParts.length > 0 ? ` powered by ${stackParts.join(', ')}` : '';
     const summaryText = rootProject.readmeSummary || rootProject.description || '';
-    const brainstorm = `${displayName} is a ${rootProject.projectType} project built${stackText}.${summaryText ? ` ${summaryText}` : ''}`;
+    const brainstorm = summaryText
+      ? `${summaryText} (${displayName} is a ${rootProject.projectType} solution${stackText}.)`
+      : `${displayName} is a ${rootProject.projectType} solution${stackText}.`;
 
     return [
       {
@@ -266,8 +354,19 @@ export class DashboardPanelManager implements vscode.Disposable {
     switch (msg.type) {
       case 'webview:ready':
         void this.restoreLinkedInSession();
-        this.postState();
-        void this.refreshProjects();
+        if (this.isAnalysing) {
+          this.postMessage({
+            type: 'extension:loading',
+            isLoading: true,
+            statusText: this.loadingStatusText,
+            progress: this.loadingProgress,
+          });
+        } else {
+          this.postState();
+          if (this.detectedProjects.length === 0) {
+            void this.refreshProjects();
+          }
+        }
         break;
       case 'webview:refresh':
         void this.refreshProjects();
@@ -283,7 +382,13 @@ export class DashboardPanelManager implements vscode.Disposable {
       case 'webview:updateProjectDetails': {
         const target = this.detectedProjects.find((p) => p.projectId === msg.projectId);
         if (target) {
+          if (msg.projectName && msg.projectName.trim().length > 0) {
+            target.projectName = msg.projectName.trim();
+          }
           target.developedBy = msg.developedBy;
+          if (msg.teamCrew !== undefined) {
+            target.teamCrew = msg.teamCrew;
+          }
           target.brainstorm = msg.brainstorm;
           this.postState();
         }
@@ -296,7 +401,16 @@ export class DashboardPanelManager implements vscode.Disposable {
         const allMedia = this.getMergedMedia();
         const found = allMedia.find((m) => m.id === msg.mediaId);
         if (found) {
-          found.selected = !found.selected;
+          const nextSelected = !found.selected;
+          found.selected = nextSelected;
+          if (nextSelected) {
+            const isVideo = found.kind === 'video';
+            for (const item of allMedia) {
+              if (item.id !== found.id && (item.kind === 'video') !== isVideo) {
+                item.selected = false;
+              }
+            }
+          }
           this.postState();
         }
         break;
@@ -325,12 +439,22 @@ export class DashboardPanelManager implements vscode.Disposable {
       case 'webview:generatePost': {
         const selected = this.getSelectedProject();
         if (selected) {
-          const customDesc = [
-            selected.brainstorm || selected.readmeSummary || selected.description,
-            selected.developedBy ? `Developed by: ${selected.developedBy}` : '',
-          ]
-            .filter(Boolean)
-            .join('\n\n');
+          const customDesc =
+            selected.brainstorm || selected.readmeSummary || selected.description || '';
+
+          const selectedMedia = this.getMergedMedia().filter((m) => m.selected);
+          const hasImages = selectedMedia.some((m) => m.kind === 'image' || m.kind === 'logo');
+          const hasVideo = selectedMedia.some((m) => m.kind === 'video');
+          const mediaParts: string[] = [];
+          if (hasImages) mediaParts.push('project screenshots');
+          if (hasVideo) mediaParts.push('a full-process walkthrough demo video');
+          const attachedMediaSummary =
+            mediaParts.length > 0
+              ? `Attached ${mediaParts.join(' and ')} showcasing ${selected.projectName} in action.`
+              : undefined;
+
+          const problemStatement = `Developers building ${selected.projectType} applications like ${selected.projectName} often spend significant manual effort documenting features, capturing visuals, and publishing consistent project updates.`;
+
           const draft = this.postGen.generateFromProject(
             selected,
             {
@@ -342,6 +466,10 @@ export class DashboardPanelManager implements vscode.Disposable {
               includeEmojis: true,
               technicalDetail: 'medium',
               customDescription: customDesc,
+              problemStatement,
+              developedBy: selected.developedBy,
+              teamCrew: selected.teamCrew,
+              attachedMediaSummary,
             },
             this.aiAnalysis,
           );
@@ -373,6 +501,12 @@ export class DashboardPanelManager implements vscode.Disposable {
       }
       case 'webview:approveAndPublish':
         void this.approveAndPublishDraft(msg.draftId);
+        break;
+      case 'webview:revokePost':
+        void this.revokePublishedPost(msg.historyId);
+        break;
+      case 'webview:retakePost':
+        this.retakePublishedPost(msg.historyId);
         break;
       case 'webview:signInWithLinkedIn':
         void this.signInWithLinkedIn();
@@ -415,9 +549,14 @@ export class DashboardPanelManager implements vscode.Disposable {
     const drafts = this.draftManager.list();
     const pendingDrafts = drafts.filter((d) => d.status === 'pending-approval');
 
+    const extensionLogoUri = this.panel
+      ? this.panel.webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'logo.png')).toString()
+      : undefined;
+
     return {
       productName: 'Dev2Share',
       extensionVersion: version,
+      extensionLogoUri,
       extensionStatus: 'active',
       activeSection: this.activeSection,
       workspace: detectWorkspaceInfo(),
@@ -437,6 +576,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       linkedinConnected: Boolean(this.linkedinAccessToken),
       linkedinMemberName: this.linkedinMemberName,
       linkedinMemberUrn: this.linkedinMemberUrn,
+      linkedinAvatarUrl: this.linkedinAvatarUrl,
       projectMedia: this.getResolvedMediaForWebview(),
       integrations: [
         {
@@ -542,6 +682,12 @@ export class DashboardPanelManager implements vscode.Disposable {
       }
 
       const id = crypto.createHash('sha1').update(`uploaded:${filePath}`).digest('hex').slice(0, 12);
+      const isVideo = kind === 'video';
+      for (const item of this.getMergedMedia()) {
+        if ((item.kind === 'video') !== isVideo) {
+          item.selected = false;
+        }
+      }
       this.uploadedMedia.unshift({
         id,
         name: path.basename(filePath),
@@ -559,7 +705,9 @@ export class DashboardPanelManager implements vscode.Disposable {
     const version = vscode.workspace
       .getConfiguration(CONFIG_SECTION)
       .get<string>('linkedinApiVersion', SUPPORTED_LINKEDIN_API_VERSION);
-    return /^\d{6}$/.test(version) ? version : SUPPORTED_LINKEDIN_API_VERSION;
+    return /^\d{6}$/.test(version) && version >= SUPPORTED_LINKEDIN_API_VERSION
+      ? version
+      : SUPPORTED_LINKEDIN_API_VERSION;
   }
 
   private async restoreLinkedInSession(): Promise<void> {
@@ -577,10 +725,12 @@ export class DashboardPanelManager implements vscode.Disposable {
       this.linkedinAccessToken = parsed.accessToken;
       this.linkedinMemberUrn = identity.urn;
       this.linkedinMemberName = identity.name ?? 'LinkedIn Member';
+      this.linkedinAvatarUrl = identity.picture ?? null;
       await this.context.globalState?.update('dev2linkedin.linkedin.accountMetadata', {
         sub: identity.sub,
         urn: identity.urn,
         name: this.linkedinMemberName,
+        picture: this.linkedinAvatarUrl,
       });
       this.postState();
     } catch {
@@ -592,6 +742,7 @@ export class DashboardPanelManager implements vscode.Disposable {
     this.linkedinAccessToken = null;
     this.linkedinMemberName = null;
     this.linkedinMemberUrn = null;
+    this.linkedinAvatarUrl = null;
     try {
       await this.context.secrets?.delete('dev2linkedin.linkedin.credentials');
       await this.context.secrets?.delete('dev2linkedin.linkedinToken');
@@ -625,7 +776,10 @@ export class DashboardPanelManager implements vscode.Disposable {
       startUrl.searchParams.set('ideState', ideState);
 
       const callbackPromise = loopback.waitForCallback(ideState, 120_000);
-      await vscode.env.openExternal(vscode.Uri.parse(startUrl.toString()));
+      const launched = await this.ideAdapter.openExternalUrl(startUrl.toString());
+      if (!launched) {
+        throw new Error('IDE failed to open external browser for LinkedIn sign-in.');
+      }
       const callback = await callbackPromise;
 
       if (!callback.sessionCode) {
@@ -643,12 +797,13 @@ export class DashboardPanelManager implements vscode.Disposable {
 
       const data = (await exchangeRes.json()) as {
         token: StoredTokenPayload;
-        identity: { sub: string; urn: string; name: string | null };
+        identity: { sub: string; urn: string; name: string | null; picture?: string | null };
       };
 
       this.linkedinAccessToken = data.token.accessToken;
       this.linkedinMemberUrn = data.identity.urn;
       this.linkedinMemberName = data.identity.name ?? 'LinkedIn Member';
+      this.linkedinAvatarUrl = data.identity.picture ?? null;
 
       await this.context.secrets?.store(
         'dev2linkedin.linkedin.credentials',
@@ -658,6 +813,7 @@ export class DashboardPanelManager implements vscode.Disposable {
         sub: data.identity.sub,
         urn: data.identity.urn,
         name: this.linkedinMemberName,
+        picture: this.linkedinAvatarUrl,
       });
 
       this.postState();
@@ -790,7 +946,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       );
       this.activeSection = 'linkedin-settings';
       this.postState();
-      void vscode.window.showInformationMessage(`Dev2LinkedIn: Published to LinkedIn (${postId}).`);
+      void vscode.window.showInformationMessage(`Dev2Share: Published to LinkedIn (${postId}).`);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error('LinkedIn publish failed', message);
@@ -817,12 +973,90 @@ export class DashboardPanelManager implements vscode.Disposable {
     }
   }
 
+  private async revokePublishedPost(historyId: string): Promise<void> {
+    const rec = this.publishingHistory.get(historyId);
+    if (!rec || !rec.publicationId) {
+      this.postMessage({ type: 'extension:error', message: 'Published post record not found.' });
+      return;
+    }
+    if (!this.linkedinAccessToken) {
+      this.postMessage({ type: 'extension:error', message: 'Connect LinkedIn first to revoke a post.' });
+      return;
+    }
+
+    const confirm = await vscode.window.showWarningMessage(
+      `Revoke and delete "${rec.projectName ?? rec.projectId}" from LinkedIn?`,
+      { modal: true },
+      'Revoke Post',
+    );
+    if (confirm !== 'Revoke Post') return;
+
+    try {
+      const postsService = new LinkedInPostsService(this.getLinkedInApiVersion());
+      await postsService.deletePost({
+        accessToken: this.linkedinAccessToken,
+        postId: rec.publicationId,
+      });
+      this.publishingHistory.markRevoked(historyId);
+      await this.context.globalState?.update(
+        'dev2linkedin.publishingHistory',
+        this.publishingHistory.exportSnapshot(),
+      );
+      this.postState();
+      void vscode.window.showInformationMessage('Dev2Share: Post revoked and deleted from LinkedIn.');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.postMessage({ type: 'extension:error', message });
+      void vscode.window.showErrorMessage(`Dev2Share: ${message}`);
+    }
+  }
+
+  private retakePublishedPost(historyId: string): void {
+    const rec = this.publishingHistory.get(historyId);
+    if (!rec) {
+      this.postMessage({ type: 'extension:error', message: 'History record not found.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const caption = rec.caption ?? '';
+    const newDraftId = crypto.randomUUID();
+    this.draftManager.save({
+      draftId: newDraftId,
+      projectId: rec.projectId,
+      style: 'professional-announcement',
+      hook: caption.split('\n')[0] ?? 'Project Showcase',
+      body: caption,
+      hashtags: [],
+      githubUrl: null,
+      fullText: caption,
+      characterCount: caption.length,
+      status: 'draft',
+      versions: [
+        {
+          versionId: crypto.randomUUID(),
+          content: caption,
+          hashtags: [],
+          createdAt: now,
+          note: 'Retake from publishing history',
+        },
+      ],
+      updatedAt: now,
+    });
+    void this.context.globalState?.update('dev2linkedin.drafts', this.draftManager.exportSnapshot());
+    this.activeSection = 'post-studio';
+    this.postState();
+  }
+
   private postState(): void {
     const state = this.buildState();
+    const projectName =
+      this.getSelectedProject()?.projectName ?? state.workspace.name ?? null;
     this.onSidebarSync?.({
       activeSection: state.activeSection,
       linkedinConnected: state.linkedinConnected,
       linkedinMemberName: state.linkedinMemberName,
+      projectName,
     });
     this.postMessage({
       type: 'extension:state',

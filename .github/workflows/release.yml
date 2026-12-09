@@ -1,0 +1,227 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    outputs:
+      vsix_path: ${{ steps.locate.outputs.vsix_path }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Verify release tag matches manifest version
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION=$(node -p "require('./apps/extension/package.json').version")
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "ERROR: Tag version ($TAG_VERSION) does not match apps/extension/package.json version ($PKG_VERSION)."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run lint
+        run: pnpm lint
+
+      - name: Run typecheck
+        run: pnpm typecheck
+
+      - name: Run automated tests
+        run: pnpm test
+
+      - name: Run security audit
+        run: pnpm audit --audit-level=high
+
+      - name: Build and package VSIX
+        run: pnpm package
+
+      - name: Validate VSIX package contents
+        shell: bash
+        run: |
+          cd apps/extension
+          pnpm exec vsce ls --no-dependencies > vsix-files.txt
+          cat vsix-files.txt
+          grep -q "dist/extension.js" vsix-files.txt
+          grep -q "dist/webview/index.js" vsix-files.txt
+          grep -q "dist/webview/index.css" vsix-files.txt
+          grep -q "logo.png" vsix-files.txt
+          grep -q "README.md" vsix-files.txt
+          grep -q "CHANGELOG.md" vsix-files.txt
+          grep -q "LICENSE.md" vsix-files.txt
+          if grep -E "(\.env|node_modules/|src/|\.map$)" vsix-files.txt; then
+            echo "ERROR: Forbidden or secret-bearing file detected in VSIX!"
+            exit 1
+          fi
+
+      - name: Locate VSIX artifact
+        id: locate
+        shell: bash
+        run: |
+          VSIX=$(ls apps/extension/*.vsix | head -n 1)
+          echo "vsix_path=$VSIX" >> "$GITHUB_OUTPUT"
+
+      - name: Upload VSIX build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev2share-vsix
+          path: ${{ steps.locate.outputs.vsix_path }}
+
+  publish-vs-marketplace:
+    needs: build-and-verify
+    environment: marketplace-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Verify release tag matches manifest version
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION=$(node -p "require('./apps/extension/package.json').version")
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "ERROR: Tag version ($TAG_VERSION) does not match apps/extension/package.json version ($PKG_VERSION)."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dev2share-vsix
+          path: apps/extension
+
+      - name: Verify VSCE_PAT secret is configured
+        shell: bash
+        run: |
+          if [ -z "${VSCE_PAT}" ]; then
+            echo "ERROR: VSCE_PAT secret is missing. Visual Studio Marketplace publication failed."
+            exit 1
+          fi
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+
+      - name: Publish to Visual Studio Marketplace
+        shell: bash
+        run: |
+          VSIX=$(ls apps/extension/*.vsix | head -n 1)
+          pnpm --filter dev2share exec vsce publish --packagePath "$VSIX" --pat "$VSCE_PAT"
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+
+  publish-open-vsx:
+    needs: build-and-verify
+    environment: marketplace-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pinned pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.19.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Verify release tag matches manifest version
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          PKG_VERSION=$(node -p "require('./apps/extension/package.json').version")
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "ERROR: Tag version ($TAG_VERSION) does not match apps/extension/package.json version ($PKG_VERSION)."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dev2share-vsix
+          path: apps/extension
+
+      - name: Verify OVSX_PAT secret is configured
+        shell: bash
+        run: |
+          if [ -z "${OVSX_PAT}" ]; then
+            echo "ERROR: OVSX_PAT secret is missing. Open VSX Registry publication failed."
+            exit 1
+          fi
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+
+      - name: Publish to Open VSX Registry
+        shell: bash
+        run: |
+          VSIX=$(ls apps/extension/*.vsix | head -n 1)
+          pnpm --filter dev2share exec ovsx publish "$VSIX" --pat "$OVSX_PAT"
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+
+  github-release:
+    needs: [build-and-verify, publish-vs-marketplace, publish-open-vsx]
+    if: always() && needs.build-and-verify.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download VSIX artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dev2share-vsix
+          path: dist-release
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-release/*.vsix
+          generate_release_notes: true
+
+      - name: Fail workflow if any marketplace publication failed
+        shell: bash
+        run: |
+          echo "VS Marketplace: ${{ needs.publish-vs-marketplace.result }}"
+          echo "Open VSX: ${{ needs.publish-open-vsx.result }}"
+          if [ "${{ needs.publish-vs-marketplace.result }}" != "success" ] || [ "${{ needs.publish-open-vsx.result }}" != "success" ]; then
+            echo "ERROR: One or more marketplace publications did not succeed."
+            exit 1
+          fi

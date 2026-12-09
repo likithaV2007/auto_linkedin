@@ -6,6 +6,7 @@ export interface SidebarViewState {
   activeSection: NavSectionId;
   linkedinConnected: boolean;
   linkedinMemberName: string | null;
+  projectName: string | null;
   version: string;
 }
 
@@ -16,10 +17,14 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
     activeSection: 'project-analysis',
     linkedinConnected: false,
     linkedinMemberName: null,
+    projectName: null,
     version: '0.1.0',
   };
 
-  constructor(private readonly extensionVersion = '0.1.0') {
+  constructor(
+    private readonly extensionVersion = '0.1.0',
+    private readonly extensionUri?: vscode.Uri,
+  ) {
     this.state.version = extensionVersion;
   }
 
@@ -27,6 +32,7 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
     this.view = webviewView;
     webviewView.webview.options = {
       enableScripts: true,
+      localResourceRoots: this.extensionUri ? [this.extensionUri] : undefined,
     };
 
     webviewView.webview.onDidReceiveMessage((msg: { type?: string; section?: NavSectionId }) => {
@@ -34,6 +40,8 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
         this.state.activeSection = msg.section;
         this.postState();
         void vscode.commands.executeCommand('dev2linkedin.navigateToSection', msg.section);
+      } else if (msg?.type === 'analyseProject') {
+        void vscode.commands.executeCommand('dev2linkedin.analyseProject');
       } else if (msg?.type === 'ready') {
         this.postState();
       }
@@ -55,12 +63,15 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
 
   private getHtml(webview: vscode.Webview): string {
     const nonce = crypto.randomBytes(16).toString('base64');
+    const logoUri = this.extensionUri
+      ? webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'logo.png')).toString()
+      : '';
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; img-src ${webview.cspSource} data:; script-src 'nonce-${nonce}';" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -93,15 +104,15 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
       padding: 4px 4px 12px;
     }
     .logo {
-      width: 36px;
-      height: 36px;
-      border-radius: 11px;
-      background: linear-gradient(135deg, #8B5CF6 0%, #4F46E5 100%);
+      width: 64px;
+      height: 64px;
+      border-radius: 14px;
+      background: transparent;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 6px 18px rgba(139, 92, 246, 0.35);
       flex-shrink: 0;
+      overflow: hidden;
     }
     .brand-title-row {
       display: flex;
@@ -132,11 +143,53 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
       text-align: center;
       font-size: 11px;
       color: #94A3B8;
-      padding: 10px 0 14px;
-      border-bottom: 1px solid #292F45;
-      margin-bottom: 14px;
-      letter-spacing: 0.02em;
+      padding: 8px 0 4px;
+      letter-spacing: 0.04em;
     }
+    .project-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      margin-bottom: 12px;
+      border-radius: 10px;
+      border: 1px solid #292F45;
+      background: rgba(21, 26, 43, 0.9);
+      font-size: 11.5px;
+    }
+    .project-label {
+      color: #94A3B8;
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .project-name {
+      color: #F8FAFC;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .analyse-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 12px;
+      margin-top: 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(139, 92, 246, 0.55);
+      background: linear-gradient(135deg, #8B5CF6 0%, #4F46E5 100%);
+      color: #FFFFFF;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(139, 92, 246, 0.3);
+      transition: opacity 0.15s ease;
+    }
+    .analyse-btn:hover { opacity: 0.92; }
     .nav {
       display: flex;
       flex-direction: column;
@@ -239,9 +292,11 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
   <div class="top">
     <div class="brand">
       <div class="logo">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" fill="rgba(255,255,255,0.22)" />
-        </svg>
+        ${
+          logoUri
+            ? `<img src="${logoUri}" alt="Dev2Share logo" style="width:100%;height:100%;object-fit:cover;border-radius:11px;" />`
+            : `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" fill="rgba(255,255,255,0.22)" /></svg>`
+        }
       </div>
       <div>
         <div class="brand-title-row">
@@ -252,7 +307,12 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
 
-    <div class="tagline">Analyze &bull; Create &bull; Publish</div>
+    <div class="project-pill">
+      <div style="min-width:0;flex:1;">
+        <div class="project-label">Current Project</div>
+        <div class="project-name" id="project-name">No workspace open</div>
+      </div>
+    </div>
 
     <nav class="nav" aria-label="Dev2Share sidebar">
       <button type="button" class="nav-btn active" data-section="project-analysis">
@@ -269,7 +329,7 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
           <path d="m22 2-7 20-4-9-9-4Z" />
           <path d="M22 2 11 13" />
         </svg>
-        <span>Post &amp; Publish</span>
+        <span>Preview &amp; Publish</span>
       </button>
 
       <button type="button" class="nav-btn" data-section="linkedin-settings">
@@ -280,20 +340,31 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
         <span class="dot-connected" id="li-dot"></span>
       </button>
     </nav>
+
+    <button type="button" class="analyse-btn" id="analyse-btn">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+        <path d="M21 3v5h-5" />
+      </svg>
+      <span>Analyse Project</span>
+    </button>
   </div>
 
-  <div class="footer-card">
-    <div class="footer-icon">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
-        <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
-        <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
-        <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
-      </svg>
-    </div>
-    <div>
-      <div class="footer-text" id="footer-title">Share your projects on LinkedIn in seconds</div>
-      <div class="footer-sub" id="footer-sub">Not connected</div>
+  <div style="position:relative;z-index:1;">
+    <div class="tagline">Analyze &bull; Create &bull; Publish</div>
+    <div class="footer-card" style="margin-top:6px;">
+      <div class="footer-icon">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
+          <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
+          <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
+          <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
+        </svg>
+      </div>
+      <div>
+        <div class="footer-text" id="footer-title">Developed by Likitha</div>
+        <div class="footer-sub" id="footer-sub">Not connected</div>
+      </div>
     </div>
   </div>
 
@@ -309,6 +380,13 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
       });
     });
 
+    const analyseBtn = document.getElementById('analyse-btn');
+    if (analyseBtn) {
+      analyseBtn.addEventListener('click', () => {
+        vscode.postMessage({ type: 'analyseProject' });
+      });
+    }
+
     window.addEventListener('message', (event) => {
       const msg = event.data;
       if (!msg || msg.type !== 'state' || !msg.payload) return;
@@ -316,6 +394,8 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
       buttons.forEach((btn) => {
         btn.classList.toggle('active', btn.getAttribute('data-section') === s.activeSection);
       });
+      const projEl = document.getElementById('project-name');
+      if (projEl) projEl.textContent = s.projectName || 'No workspace open';
       const pill = document.getElementById('version-pill');
       if (pill && s.version) pill.textContent = 'v' + s.version;
       const dot = document.getElementById('li-dot');

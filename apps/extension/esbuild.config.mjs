@@ -11,9 +11,17 @@ function copyWebviewAssets() {
   if (!fs.existsSync(webviewDist)) {
     return;
   }
+  fs.rmSync(extensionWebviewDist, { recursive: true, force: true });
   fs.mkdirSync(extensionWebviewDist, { recursive: true });
   for (const file of fs.readdirSync(webviewDist)) {
+    if (file.endsWith('.map')) continue;
     fs.copyFileSync(path.join(webviewDist, file), path.join(extensionWebviewDist, file));
+  }
+  if (!isWatch) {
+    const extMap = path.resolve(import.meta.dirname, 'dist/extension.js.map');
+    if (fs.existsSync(extMap)) {
+      fs.rmSync(extMap, { force: true });
+    }
   }
 }
 
@@ -25,7 +33,7 @@ const buildOptions = {
   target: 'node20',
   outfile: 'dist/extension.js',
   external: ['vscode'],
-  sourcemap: true,
+  sourcemap: isWatch,
   logLevel: 'info',
   plugins: [
     {

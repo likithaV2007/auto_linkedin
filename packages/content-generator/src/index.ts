@@ -113,12 +113,28 @@ export class PostGenerationService {
     analysis?: ProjectAnalysisResult | null,
   ): LinkedInPostDraft {
     const projectName = analysis?.projectName ?? project.projectName;
-    const description =
+    const rawDescription =
       options.customDescription?.trim() ||
       analysis?.description ||
       project.readmeSummary ||
       project.description ||
-      `${projectName} is a ${project.projectType} project.`;
+      `${projectName} helps turn complex work into clear, shareable results without manual effort.`;
+
+    // Clean any stray markdown/file references so everyone (technical or non-technical) can read it easily.
+    const cleanDescription = rawDescription
+      .replace(/\b[A-Z_]+\.md\b/g, '')
+      .replace(/\s*-\s*(?:Privacy Policy|Compatibility Matrix|Support & Issues)\s*:[^.]*/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+    const description =
+      options.customDescription?.trim()
+        ? cleanDescription
+        : `What we built: ${cleanDescription}\n\nWhy we built it: We wanted a simple, trustworthy way for anyone—whether technical or non-technical—to turn real progress into clear updates they can review and share with confidence.`;
+
+    const problemStatement =
+      options.problemStatement?.trim() ||
+      `Sharing project progress online often takes too much manual writing, or ends up sounding overly technical for everyday readers—while teams still want to stay safe and review everything before it goes public.`;
 
     const technologies = analysis?.mainTechnologies?.length
       ? analysis.mainTechnologies
@@ -127,11 +143,11 @@ export class PostGenerationService {
 
     const hook = this.templates.buildHook(projectName, options.style, options.includeEmojis);
     const verifiedFeatures =
-      analysis?.features?.map((f) => `- ${f.claim} (${f.evidenceSource})`).slice(0, 4) ?? [];
+      analysis?.features?.map((f) => `- ${f.claim}`).slice(0, 4) ?? [];
 
     const techLine =
       technologies.length > 0 || frameworks.length > 0
-        ? `Tech stack: ${[...technologies, ...frameworks].join(', ')}.`
+        ? `Built with: ${Array.from(new Set([...technologies, ...frameworks])).join(', ')}.`
         : '';
 
     const hashtags = options.includeHashtags
@@ -145,15 +161,32 @@ export class PostGenerationService {
           ? project.gitRemote
           : null;
 
+    const postDate = new Date().toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+
     const parts = [
       hook,
       '',
-      description,
-      ...(verifiedFeatures.length > 0 ? ['', 'Verified highlights:', ...verifiedFeatures] : []),
-      ...(techLine ? ['', techLine] : []),
-      ...(validGithubUrl ? ['', `Repository: ${validGithubUrl}`] : []),
+      `📌 Project: ${projectName}`,
+      `🧩 Category: ${project.projectType}`,
+      `📅 Date: ${postDate}`,
+      ...(options.developedBy ? [`👩‍💻 Created By: ${options.developedBy}`] : []),
+      ...(options.teamCrew ? [`👥 Team / Crew: ${options.teamCrew}`] : []),
       '',
-      'Feedback and thoughts from fellow developers are welcome!',
+      `❓ Why This Matters (The Problem):`,
+      problemStatement,
+      '',
+      `💡 What We Built & Why (Solution):`,
+      description,
+      ...(verifiedFeatures.length > 0 ? ['', '✨ Key Highlights:', ...verifiedFeatures] : []),
+      ...(techLine ? ['', `🛠️ ${techLine}`] : []),
+      ...(options.attachedMediaSummary ? ['', `🎬 ${options.attachedMediaSummary}`] : []),
+      ...(validGithubUrl ? ['', `🔗 Project Link: ${validGithubUrl}`] : []),
+      '',
+      'Feedback, ideas, and questions from everyone are always welcome!',
       ...(hashtags.length > 0 ? ['', hashtags.join(' ')] : []),
     ];
 
@@ -233,7 +266,9 @@ export class DraftManager {
   }
 
   public list(): LinkedInPostDraft[] {
-    return Array.from(this.drafts.values());
+    return Array.from(this.drafts.values()).sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
   }
 
   public get(draftId: string): LinkedInPostDraft | undefined {

@@ -4,8 +4,10 @@ import {
   Clock,
   ExternalLink,
   LogOut,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
+  Trash2,
   User,
   XCircle,
 } from 'lucide-react';
@@ -16,20 +18,26 @@ interface LinkedInAccountPageProps {
   linkedinConnected: boolean;
   linkedinMemberName: string | null;
   linkedinMemberUrn: string | null;
+  linkedinAvatarUrl?: string | null;
   publishingHistory: PublishingHistoryRecord[];
   onSignIn: () => void;
   onDisconnect: () => void;
   onGoToPostStudio: () => void;
+  onRevokePost: (historyId: string) => void;
+  onRetakePost: (historyId: string) => void;
 }
 
 export function LinkedInAccountPage({
   linkedinConnected,
   linkedinMemberName,
   linkedinMemberUrn,
+  linkedinAvatarUrl,
   publishingHistory,
   onSignIn,
   onDisconnect,
   onGoToPostStudio,
+  onRevokePost,
+  onRetakePost,
 }: LinkedInAccountPageProps): React.ReactElement {
   return (
     <div className="space-y-6">
@@ -37,8 +45,16 @@ export function LinkedInAccountPage({
         {linkedinConnected ? (
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
-              <div className="h-12 w-12 rounded-full bg-linkedin/20 border border-linkedin/40 flex items-center justify-center shrink-0">
-                <User className="h-6 w-6 text-linkedin" />
+              <div className="h-12 w-12 rounded-full bg-linkedin/20 border border-linkedin/40 flex items-center justify-center shrink-0 overflow-hidden">
+                {linkedinAvatarUrl ? (
+                  <img
+                    src={linkedinAvatarUrl}
+                    alt={linkedinMemberName ?? 'LinkedIn profile'}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <User className="h-6 w-6 text-linkedin" />
+                )}
               </div>
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
@@ -140,8 +156,9 @@ export function LinkedInAccountPage({
         ) : (
           <ul className="space-y-2.5 text-xs">
             {publishingHistory.map((item) => {
-              const isSuccess = item.status === 'success';
-              const statusLabel = item.lifecycleStatus ?? (isSuccess ? 'Published' : 'Failed');
+              const isRevoked = item.lifecycleStatus === 'Revoked';
+              const isSuccess = item.status === 'success' && !isRevoked;
+              const statusLabel = item.lifecycleStatus ?? (item.status === 'success' ? 'Published' : 'Failed');
               const postUrl =
                 isSuccess && item.publicationId && item.publicationId.startsWith('urn:li:')
                   ? `https://www.linkedin.com/feed/update/${encodeURIComponent(item.publicationId)}`
@@ -164,7 +181,9 @@ export function LinkedInAccountPage({
                         className={`rounded-full px-2 py-0.5 text-[10px] font-medium border ${
                           isSuccess
                             ? 'bg-success/15 border-success/30 text-success'
-                            : 'bg-danger/15 border-danger/30 text-danger'
+                            : isRevoked
+                              ? 'bg-warning/15 border-warning/30 text-warning'
+                              : 'bg-danger/15 border-danger/30 text-danger'
                         }`}
                       >
                         {statusLabel}
@@ -187,17 +206,39 @@ export function LinkedInAccountPage({
                       )}
                       {item.publicationId && <span className="font-mono">ID: {item.publicationId}</span>}
                     </div>
-                    {postUrl && (
-                      <a
-                        href={postUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-linkedin hover:underline"
-                      >
-                        View on LinkedIn
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {item.caption && (
+                        <button
+                          type="button"
+                          onClick={() => onRetakePost(item.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface hover:bg-white/5 px-2.5 py-1 text-[11px] text-purpleSoft font-medium"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Retake Post
+                        </button>
+                      )}
+                      {isSuccess && item.publicationId && linkedinConnected && (
+                        <button
+                          type="button"
+                          onClick={() => onRevokePost(item.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-danger/40 bg-danger/10 hover:bg-danger/20 px-2.5 py-1 text-[11px] text-danger font-medium"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Revoke Post
+                        </button>
+                      )}
+                      {postUrl && (
+                        <a
+                          href={postUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-linkedin hover:underline"
+                        >
+                          View on LinkedIn
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
+                    </div>
                   </div>
 
                   {item.errorMessage && (

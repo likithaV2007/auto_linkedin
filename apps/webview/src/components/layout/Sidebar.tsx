@@ -6,6 +6,7 @@ import { NAV_SECTIONS, type NavSectionId } from '@dev2linkedin/shared-types';
 interface SidebarProps {
   productName: string;
   version: string;
+  logoUri?: string;
   activeSection: NavSectionId;
   linkedinConnected: boolean;
   linkedinMemberName: string | null;
@@ -21,6 +22,7 @@ const SECTION_ICONS: Record<NavSectionId, React.ComponentType<{ className?: stri
 export function Sidebar({
   productName,
   version,
+  logoUri,
   activeSection,
   linkedinConnected,
   linkedinMemberName,
@@ -35,8 +37,16 @@ export function Sidebar({
 
       <div className="relative z-10 space-y-5">
         <div className="flex items-center gap-3">
-          <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-purple to-indigo-600 flex items-center justify-center shadow-lg shadow-purple/30 shrink-0">
-            <Zap className="h-5 w-5 text-white fill-white/20" />
+          <div
+            className={`h-14 w-14 rounded-xl flex items-center justify-center shrink-0 overflow-hidden ${
+              logoUri ? 'bg-transparent' : 'bg-gradient-to-br from-purple to-indigo-600 shadow-lg shadow-purple/30'
+            }`}
+          >
+            {logoUri ? (
+              <img src={logoUri} alt="Dev2Share logo" className="h-full w-full object-contain" />
+            ) : (
+              <Zap className="h-5 w-5 text-white fill-white/20" />
+            )}
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
@@ -86,9 +96,7 @@ export function Sidebar({
         <div className="rounded-xl border border-border bg-panel/80 p-3 space-y-2">
           <div className="flex items-center gap-2 text-[11px]">
             <Rocket className="h-3.5 w-3.5 text-purpleSoft shrink-0" />
-            <span className="font-medium text-fg">
-              {linkedinConnected ? 'Ready to publish' : 'Connect LinkedIn'}
-            </span>
+            <span className="font-medium text-fg">Developed by Likitha</span>
           </div>
           <p className="text-[11px] text-muted truncate">
             {linkedinConnected

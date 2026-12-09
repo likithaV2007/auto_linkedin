@@ -3,6 +3,16 @@ import { safeReadTextFile } from './security';
 
 const README_CANDIDATES = ['README.md', 'readme.md', 'README.txt', 'README'];
 
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export async function parseReadmeSummary(
   workspaceRoot: string,
   projectRoot: string,
@@ -27,9 +37,20 @@ export async function parseReadmeSummary(
         !line.startsWith('#') &&
         !line.startsWith('![') &&
         !line.startsWith('[![') &&
-        !line.startsWith('```'),
-    );
+        !line.startsWith('```') &&
+        !/^[-*+]\s+`?(?:apps|packages|src|tests|docs)\b/i.test(line) &&
+        !/^[-*+]\s+\*\*(?:privacy|compatibility|support|license|links?|quick start)/i.test(line) &&
+        !/^(?:privacy policy|compatibility matrix|support & issues)\s*:/i.test(line) &&
+        !/https?:\/\/\S+$/i.test(line) &&
+        !/\.md\)?$/i.test(line) &&
+        !/^(?:pnpm|npm|yarn|git)\s+/i.test(line),
+    )
+    .map(stripMarkdown)
+    .filter((line) => line.length > 15);
 
   const summary = lines.slice(0, 3).join(' ').replace(/\s+/g, ' ').trim();
-  return summary.length > 300 ? `${summary.slice(0, 297)}...` : summary;
+  if (summary.length <= 360) return summary;
+  const cut = summary.slice(0, 360);
+  const lastPeriod = cut.lastIndexOf('.');
+  return lastPeriod > 120 ? cut.slice(0, lastPeriod + 1) : `${cut.trim()}...`;
 }

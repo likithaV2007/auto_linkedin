@@ -352,7 +352,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   loadDotEnvIfPresent();
   const cfg = loadBackendConfig();
   const server = createOAuthBackendServer(cfg);
-  server.listen(cfg.port, '127.0.0.1', () => {
-    console.log(`Dev2Share OAuth backend listening on http://127.0.0.1:${cfg.port}`);
+  const host = process.env.HOST ?? '0.0.0.0';
+  server.listen(cfg.port, host, () => {
+    console.log(`Dev2Share OAuth backend listening on http://${host}:${cfg.port}`);
   });
 }

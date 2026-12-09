@@ -7,6 +7,7 @@ import { ExtensionLogger } from './logger';
 import { Dev2LinkedInSidebarProvider } from './sidebar';
 import { DashboardPanelManager } from './dashboardPanel';
 import { detectWorkspaceInfo } from './workspace';
+import { IdeCompatibilityAdapter } from './ideAdapter';
 
 let logger: ExtensionLogger | undefined;
 
@@ -18,14 +19,17 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(logger);
 
   try {
-    logger.info('Activating Dev2LinkedIn extension...');
+    const ideAdapter = new IdeCompatibilityAdapter();
+    const capabilities = ideAdapter.detectCapabilities(context);
+    logger.info('Activating Dev2Share extension...', capabilities);
 
     const version =
       typeof context.extension.packageJSON?.version === 'string'
         ? context.extension.packageJSON.version
         : '0.1.0';
 
-    const sidebarProvider = new Dev2LinkedInSidebarProvider(version);
+    const sidebarProvider = new Dev2LinkedInSidebarProvider(version, context.extensionUri);
+    sidebarProvider.updateState({ projectName: detectWorkspaceInfo().name });
     const sidebarRegistration = vscode.window.registerWebviewViewProvider(
       Dev2LinkedInSidebarProvider.viewType,
       sidebarProvider,
@@ -73,7 +77,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const workspace = detectWorkspaceInfo();
       logger?.info('Project analysis requested', workspace);
       dashboardManager.open('project-analysis');
-      const projects = await dashboardManager.refreshProjects();
+      const projects = await dashboardManager.refreshProjects({ autoCapture: true });
       void vscode.window.showInformationMessage(
         workspace.available
           ? `Dev2LinkedIn: Analysed ${projects.length} project(s) in "${workspace.name}".`

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -8,10 +8,12 @@ import {
   Folder,
   Image as ImageIcon,
   Layers,
+  Maximize2,
   Sparkles,
   Trash2,
   Upload,
   Video,
+  X,
 } from 'lucide-react';
 import type { ProjectManifest, ProjectMediaItem, WorkspaceInfo } from '@dev2linkedin/shared-types';
 
@@ -20,9 +22,13 @@ interface ProjectAnalysisPageProps {
   projects: ProjectManifest[];
   selectedProject: ProjectManifest | null;
   media: ProjectMediaItem[];
+  projectName: string;
   developedBy: string;
+  teamCrew: string;
   brainstorm: string;
+  onChangeProjectName: (value: string) => void;
   onChangeDevelopedBy: (value: string) => void;
+  onChangeTeamCrew: (value: string) => void;
   onChangeBrainstorm: (value: string) => void;
   onSelectProject: (projectId: string) => void;
   onSaveDetails: () => void;
@@ -39,9 +45,13 @@ export function ProjectAnalysisPage({
   projects,
   selectedProject,
   media,
+  projectName,
   developedBy,
+  teamCrew,
   brainstorm,
+  onChangeProjectName,
   onChangeDevelopedBy,
+  onChangeTeamCrew,
   onChangeBrainstorm,
   onSelectProject,
   onSaveDetails,
@@ -53,6 +63,16 @@ export function ProjectAnalysisPage({
   onAnalyseProject,
 }: ProjectAnalysisPageProps): React.ReactElement {
   const [isEditingOverview, setIsEditingOverview] = useState(false);
+  const [fullscreenMedia, setFullscreenMedia] = useState<ProjectMediaItem | null>(null);
+
+  useEffect(() => {
+    if (!fullscreenMedia) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFullscreenMedia(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fullscreenMedia]);
 
   const detectedLogo = media.find((m) => m.kind === 'logo');
   const techStack = selectedProject
@@ -112,8 +132,22 @@ export function ProjectAnalysisPage({
                   )}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-fg truncate">{selectedProject.projectName}</p>
-                  <p className="text-[11px] text-muted truncate">
+                  {isEditingOverview ? (
+                    <input
+                      type="text"
+                      aria-label="Project Name"
+                      value={projectName}
+                      onChange={(e) => onChangeProjectName(e.target.value)}
+                      onBlur={onSaveDetails}
+                      placeholder="Project name"
+                      className="w-full rounded-lg border border-purple/50 bg-surface px-2.5 py-1 text-sm font-semibold text-fg focus:outline-none"
+                    />
+                  ) : (
+                    <p className="text-sm font-semibold text-fg truncate">
+                      {projectName || selectedProject.projectName}
+                    </p>
+                  )}
+                  <p className="text-[11px] text-muted truncate mt-0.5">
                     {workspace.path ?? selectedProject.projectRootReference}
                   </p>
                 </div>
@@ -146,6 +180,23 @@ export function ProjectAnalysisPage({
                   ) : (
                     <span className="text-xs font-medium text-fg text-right">
                       {developedBy || 'Suggested author not set'}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-3 py-1 border-b border-border/50">
+                  <span className="text-[11px] text-muted">Team / Crew</span>
+                  {isEditingOverview ? (
+                    <input
+                      type="text"
+                      value={teamCrew}
+                      onChange={(e) => onChangeTeamCrew(e.target.value)}
+                      onBlur={onSaveDetails}
+                      placeholder="e.g. Alice, Bob, Charlie"
+                      className="w-44 rounded-lg border border-purple/50 bg-surface px-2.5 py-1 text-xs text-fg text-right focus:outline-none"
+                    />
+                  ) : (
+                    <span className="text-xs font-medium text-fg text-right">
+                      {teamCrew || 'Optional — click Edit to add'}
                     </span>
                   )}
                 </div>
@@ -314,13 +365,23 @@ export function ProjectAnalysisPage({
                     : 'border-border bg-elevated/60 hover:border-border/90'
                 }`}
               >
-                <div className="relative h-28 w-full rounded-lg bg-surface overflow-hidden flex items-center justify-center">
-                  {item.kind === 'video' ? (
-                    <video src={item.previewUri} controls className="h-full w-full object-contain" />
-                  ) : (
-                    <img src={item.previewUri} alt={item.name} className="h-full w-full object-contain" />
-                  )}
-                  <span className="absolute top-1.5 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-medium uppercase text-fg">
+                <div className="relative h-28 w-full rounded-lg bg-surface overflow-hidden flex items-center justify-center group">
+                  <button
+                    type="button"
+                    onClick={() => setFullscreenMedia(item)}
+                    className="h-full w-full flex items-center justify-center cursor-zoom-in"
+                    aria-label={`View ${item.name} fullscreen`}
+                  >
+                    {item.kind === 'video' ? (
+                      <video src={item.previewUri} className="h-full w-full object-contain" />
+                    ) : (
+                      <img src={item.previewUri} alt={item.name} className="h-full w-full object-contain" />
+                    )}
+                    <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                      <Maximize2 className="h-5 w-5 text-white" />
+                    </span>
+                  </button>
+                  <span className="pointer-events-none absolute top-1.5 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-medium uppercase text-fg">
                     {item.kind}
                   </span>
                 </div>
@@ -385,6 +446,54 @@ export function ProjectAnalysisPage({
           </div>
         )}
       </section>
+
+      {fullscreenMedia && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Fullscreen preview: ${fullscreenMedia.name}`}
+          onClick={() => setFullscreenMedia(null)}
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 md:p-8"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-5xl w-full max-h-[90vh] flex flex-col rounded-2xl border border-border bg-panel overflow-hidden shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 px-4 py-3 border-b border-border">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="rounded-md bg-elevated px-2 py-0.5 text-[10px] font-semibold uppercase text-purpleSoft">
+                  {fullscreenMedia.kind}
+                </span>
+                <span className="text-xs font-medium text-fg truncate">{fullscreenMedia.name}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Close fullscreen preview"
+                onClick={() => setFullscreenMedia(null)}
+                className="p-1.5 rounded-lg text-muted hover:text-fg hover:bg-white/5"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 bg-black flex items-center justify-center p-3 overflow-hidden">
+              {fullscreenMedia.kind === 'video' ? (
+                <video
+                  src={fullscreenMedia.previewUri}
+                  controls
+                  autoPlay
+                  className="max-h-[78vh] max-w-full object-contain"
+                />
+              ) : (
+                <img
+                  src={fullscreenMedia.previewUri}
+                  alt={fullscreenMedia.name}
+                  className="max-h-[78vh] max-w-full object-contain"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

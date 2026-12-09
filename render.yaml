@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: dev2share-oauth-backend
+    runtime: node
+    plan: free
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @dev2linkedin/backend build
+    startCommand: pnpm --filter @dev2linkedin/backend start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: LINKEDIN_API_VERSION
+        value: "202610"
+      - key: LINKEDIN_CLIENT_ID
+        sync: false
+      - key: LINKEDIN_CLIENT_SECRET
+        sync: false
+      - key: LINKEDIN_REDIRECT_URI
+        sync: false
