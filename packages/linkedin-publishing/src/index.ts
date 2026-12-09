@@ -54,6 +54,21 @@ export class MemberAuthorResolver {
 }
 
 export class PostPayloadBuilder {
+  /**
+   * LinkedIn Posts API uses "Little Text" formatting in `commentary`, where
+   * unescaped `( ) [ ] { } < > | * _ ~` can truncate or corrupt the post.
+   * URLs and `#hashtags` are preserved intact.
+   */
+  public escapeLittleText(text: string): string {
+    return text
+      .split(/(https?:\/\/[^\s]+)/g)
+      .map((part, idx) => {
+        if (idx % 2 === 1) return part; // Preserve URLs verbatim
+        return part.replace(/([()[\]{}<>|*_~])/g, '\\$1');
+      })
+      .join('');
+  }
+
   public buildTextPost(params: {
     authorUrn: string;
     commentary: string;
@@ -68,7 +83,7 @@ export class PostPayloadBuilder {
 
     const base: Record<string, unknown> = {
       author: params.authorUrn,
-      commentary: params.commentary,
+      commentary: this.escapeLittleText(params.commentary),
       visibility: params.visibility,
       distribution: {
         feedDistribution: 'MAIN_FEED',

@@ -6,7 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { ProjectMediaItem } from '@dev2linkedin/shared-types';
 
-const COMMON_DEV_PORTS = [5173, 3000, 5174, 4200, 8080, 8000, 4321];
+const COMMON_DEV_PORTS = [5173, 3000, 5174, 4173, 4200, 8080, 8000, 8081, 8888, 9000, 4321, 1234];
 
 function existsSync(p: string): boolean {
   try {
@@ -57,6 +57,7 @@ async function startStaticPreviewServer(
   const htmlCandidates = [
     path.join(workspacePath, 'dist', 'index.html'),
     path.join(workspacePath, 'build', 'index.html'),
+    path.join(workspacePath, 'out', 'index.html'),
     path.join(workspacePath, 'index.html'),
     path.join(workspacePath, 'public', 'index.html'),
   ];
@@ -109,6 +110,9 @@ async function startStaticPreviewServer(
   const webviewDirs = [
     path.join(workspacePath, 'apps', 'extension', 'dist', 'webview'),
     path.join(workspacePath, 'apps', 'webview', 'dist'),
+    path.join(workspacePath, 'webview-ui', 'dist'),
+    path.join(workspacePath, 'webview', 'dist'),
+    path.join(workspacePath, 'out', 'webview'),
     path.join(workspacePath, 'dist', 'webview'),
   ];
 
@@ -243,6 +247,51 @@ async function startStaticPreviewServer(
     }
   }
 
+  // Universal fallback preview card for CLI tools, APIs, mobile/desktop apps without a web index.html
+  const projectName = path.basename(workspacePath);
+  let description = `Project showcase for ${projectName}`;
+  let badge = 'Project';
+  try {
+    const pkgPath = path.join(workspacePath, 'package.json');
+    if (existsSync(pkgPath)) {
+      const pkg = JSON.parse(await fs.readFile(pkgPath, 'utf8')) as {
+        name?: string;
+        description?: string;
+        bin?: unknown;
+        engines?: { vscode?: string };
+      };
+      if (pkg.description) description = pkg.description;
+      if (pkg.engines?.vscode) badge = 'IDE Extension';
+      else if (pkg.bin) badge = 'CLI Tool';
+    }
+  } catch {
+    // ignore
+  }
+
+  const esc = (s: string) =>
+    s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  const cardServer = http.createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>${esc(projectName)}</title></head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b0d14;color:#e5e7eb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <div style="max-width:780px;width:90%;background:#131724;border:1px solid #262c3f;border-radius:16px;padding:36px;box-shadow:0 24px 60px rgba(0,0,0,0.45);">
+    <div style="display:inline-block;padding:4px 12px;border-radius:999px;background:rgba(139,92,246,0.18);border:1px solid rgba(139,92,246,0.4);color:#c4b5fd;font-size:12px;font-weight:600;margin-bottom:16px;">${esc(badge)}</div>
+    <h1 style="margin:0 0 12px;font-size:32px;font-weight:700;letter-spacing:-0.02em;">${esc(projectName)}</h1>
+    <p style="margin:0;font-size:16px;line-height:1.6;color:#9ca3af;">${esc(description)}</p>
+  </div>
+</body>
+</html>`);
+  });
+
+  await new Promise<void>((resolve) => cardServer.listen(0, '127.0.0.1', () => resolve()));
+  const cardAddr = cardServer.address();
+  if (cardAddr && typeof cardAddr !== 'string') {
+    return { url: `http://127.0.0.1:${cardAddr.port}/`, close: () => cardServer.close() };
+  }
+  cardServer.close();
   return null;
 }
 

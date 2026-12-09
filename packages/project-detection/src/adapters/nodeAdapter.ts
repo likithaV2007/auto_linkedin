@@ -49,9 +49,26 @@ export class NodeProjectDetector implements ProjectDetector {
     const frameworks: string[] = [];
     let projectType = 'nodejs';
 
+    const enginesObj =
+      typeof pkg.engines === 'object' && pkg.engines !== null
+        ? (pkg.engines as Record<string, unknown>)
+        : {};
+
+    if ('vscode' in enginesObj || typeof pkg.contributes === 'object') {
+      frameworks.push('VS Code Extension API');
+      projectType = 'vscode-extension';
+    }
+    if ('react-native' in depsObj || 'expo' in depsObj) {
+      frameworks.push('expo' in depsObj ? 'Expo' : 'React Native');
+      if (projectType === 'nodejs') projectType = 'mobile-app';
+    }
+    if ('electron' in depsObj || '@tauri-apps/api' in depsObj) {
+      frameworks.push('electron' in depsObj ? 'Electron' : 'Tauri');
+      if (projectType === 'nodejs') projectType = 'desktop-app';
+    }
     if ('next' in depsObj) {
       frameworks.push('Next.js');
-      projectType = 'nextjs';
+      if (projectType === 'nodejs') projectType = 'nextjs';
     }
     if ('react' in depsObj) {
       frameworks.push('React');
@@ -64,6 +81,16 @@ export class NodeProjectDetector implements ProjectDetector {
     if ('@angular/core' in depsObj) {
       frameworks.push('Angular');
       if (projectType === 'nodejs') projectType = 'angular';
+    }
+    if ('astro' in depsObj || 'svelte' in depsObj || 'vite' in depsObj || filesInDir.includes('index.html')) {
+      if ('astro' in depsObj) frameworks.push('Astro');
+      if ('svelte' in depsObj) frameworks.push('Svelte');
+      if ('vite' in depsObj) frameworks.push('Vite');
+      if (projectType === 'nodejs') projectType = 'website';
+    }
+    if (pkg.bin || 'commander' in depsObj || 'yargs' in depsObj || '@oclif/core' in depsObj) {
+      frameworks.push('CLI');
+      if (projectType === 'nodejs') projectType = 'cli';
     }
 
     const languages = new Set<string>(['JavaScript']);

@@ -5,6 +5,7 @@ import {
   LinkedInPostsService,
   LinkedInVideosService,
   MemberAuthorResolver,
+  PostPayloadBuilder,
 } from '@dev2linkedin/linkedin-publishing';
 
 describe('LinkedIn Publishing Engine (Milestone 10)', () => {
@@ -262,5 +263,18 @@ describe('LinkedIn Publishing Engine (Milestone 10)', () => {
     await svc.deletePost({ accessToken: 'tok', postId: 'urn:li:share:999' });
     expect(calledMethod).toBe('DELETE');
     expect(calledUrl).toContain(encodeURIComponent('urn:li:share:999'));
+  });
+
+  it('escapes LinkedIn Little Text reserved characters without breaking URLs or hashtags', () => {
+    const builder = new PostPayloadBuilder();
+    const payload = builder.buildTextPost({
+      authorUrn: 'urn:li:person:1',
+      commentary:
+        'Work on auto_linkedin (The Problem): check https://github.com/org/auto_linkedin.git #TypeScript',
+      visibility: 'PUBLIC',
+    });
+    expect(payload.commentary).toBe(
+      'Work on auto\\_linkedin \\(The Problem\\): check https://github.com/org/auto_linkedin.git #TypeScript',
+    );
   });
 });
