@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, ExternalLink, Eye, EyeOff, KeyRound, Sparkles } from 'lucide-react';
 import { AI_MODEL_CATALOG, type AIProviderId } from '@dev2linkedin/shared-types';
 
@@ -6,6 +6,7 @@ interface AIModelSelectorProps {
   aiProvider: AIProviderId;
   aiModel: string;
   aiKeyConfigured: boolean;
+  aiApiKey?: string;
   cloudAiConsent: boolean;
   onChangeAiConfig: (provider: AIProviderId, model: string) => void;
   onSaveAiKey: (provider: AIProviderId, apiKey: string) => void;
@@ -17,15 +18,19 @@ export function AIModelSelector({
   aiProvider,
   aiModel,
   aiKeyConfigured,
+  aiApiKey = '',
   cloudAiConsent,
   onChangeAiConfig,
   onSaveAiKey,
   onOpenKeyPortal,
   onToggleCloudConsent,
 }: AIModelSelectorProps): React.ReactElement {
-  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [apiKeyInput, setApiKeyInput] = useState(aiApiKey);
   const [showKey, setShowKey] = useState(false);
-  const [justSaved, setJustSaved] = useState(false);
+
+  useEffect(() => {
+    setApiKeyInput(aiApiKey);
+  }, [aiProvider, aiApiKey]);
 
   const activeProvider =
     AI_MODEL_CATALOG.find((p) => p.id === aiProvider) ?? AI_MODEL_CATALOG[0];
@@ -135,14 +140,11 @@ export function AIModelSelector({
               disabled={!apiKeyInput.trim()}
               onClick={() => {
                 onSaveAiKey(activeProvider.id, apiKeyInput.trim());
-                setApiKeyInput('');
-                setJustSaved(true);
-                setTimeout(() => setJustSaved(false), 2500);
               }}
               className="inline-flex items-center gap-1 rounded-lg bg-purple hover:bg-purple/90 disabled:opacity-40 px-3 py-1.5 text-xs font-medium text-white"
             >
               <Check className="h-3.5 w-3.5" />
-              {justSaved ? 'Saved!' : 'Save Key'}
+              Save Key
             </button>
           </div>
 

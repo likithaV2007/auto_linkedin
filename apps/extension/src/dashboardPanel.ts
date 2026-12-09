@@ -71,6 +71,7 @@ export class DashboardPanelManager implements vscode.Disposable {
   private aiProvider: AIProviderId = 'gemini';
   private aiModel = 'gemini-2.5-flash';
   private aiKeyConfigured = false;
+  private aiApiKey = '';
   private hasPromptedForAiKey = false;
   private aiAnalysis: ProjectAnalysisResult | null = null;
   private readonly aiAnalysisService = new ProjectAnalysisService();
@@ -538,10 +539,12 @@ export class DashboardPanelManager implements vscode.Disposable {
   private async syncAiKeyStatus(): Promise<void> {
     if (this.aiProvider === 'ollama') {
       this.aiKeyConfigured = true;
+      this.aiApiKey = '';
       return;
     }
     const stored = await this.context.secrets?.get(`dev2linkedin.aiKey.${this.aiProvider}`);
-    this.aiKeyConfigured = Boolean(stored && stored.trim().length > 0);
+    this.aiApiKey = stored?.trim() ?? '';
+    this.aiKeyConfigured = this.aiApiKey.length > 0;
   }
 
   private async saveAiKey(provider: AIProviderId, apiKey: string): Promise<void> {
@@ -566,6 +569,7 @@ export class DashboardPanelManager implements vscode.Disposable {
 
     await this.context.secrets?.store(`dev2linkedin.aiKey.${provider}`, apiKey);
     this.aiProvider = provider;
+    this.aiApiKey = apiKey;
     this.aiKeyConfigured = true;
     this.cloudAiConsent = true;
     this.hasPromptedForAiKey = false;
@@ -785,6 +789,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       aiProvider: this.aiProvider,
       aiModel: this.aiModel,
       aiKeyConfigured: this.aiKeyConfigured,
+      aiApiKey: this.aiApiKey,
       aiAnalysis: this.aiAnalysis,
       postDrafts: drafts,
       githubHistory: this.repoHistory.list(),

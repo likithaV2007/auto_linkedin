@@ -437,6 +437,7 @@ export interface DashboardState {
   aiProvider: AIProviderId;
   aiModel: string;
   aiKeyConfigured: boolean;
+  aiApiKey?: string;
   aiAnalysis: ProjectAnalysisResult | null;
   postDrafts: LinkedInPostDraft[];
   githubHistory: GitHubRepositoryRecord[];

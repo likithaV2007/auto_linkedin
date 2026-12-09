@@ -189,6 +189,7 @@ export function App(): React.ReactElement {
               aiProvider={state.aiProvider}
               aiModel={state.aiModel}
               aiKeyConfigured={state.aiKeyConfigured}
+              aiApiKey={state.aiApiKey}
               cloudAiConsent={state.cloudAiConsent}
               onChangeAiConfig={(provider, model) =>
                 vscode.postMessage({ type: 'webview:setAiConfig', provider, model })
@@ -236,6 +237,7 @@ export function App(): React.ReactElement {
               aiProvider={state.aiProvider}
               aiModel={state.aiModel}
               aiKeyConfigured={state.aiKeyConfigured}
+              aiApiKey={state.aiApiKey}
               cloudAiConsent={state.cloudAiConsent}
               onChangeAiConfig={(provider, model) =>
                 vscode.postMessage({ type: 'webview:setAiConfig', provider, model })

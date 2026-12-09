@@ -217,6 +217,7 @@ async function startStaticPreviewServer(
         aiProvider: 'gemini',
         aiModel: 'gemini-2.5-flash',
         aiKeyConfigured: false,
+        aiApiKey: '',
         aiAnalysis: null,
         postDrafts: [{
           draftId: 'draft-preview',
