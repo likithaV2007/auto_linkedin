@@ -28,6 +28,9 @@ export function App(): React.ReactElement {
   const [teamCrew, setTeamCrew] = useState<string>('');
   const [brainstorm, setBrainstorm] = useState<string>('');
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
+  const [isConnectingLinkedIn, setIsConnectingLinkedIn] = useState<boolean>(false);
+  const [connectSeconds, setConnectSeconds] = useState<number>(0);
+  const [successPopup, setSuccessPopup] = useState<{ title: string; message: string } | null>(null);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent<ExtensionToWebviewMessage>) => {
@@ -50,6 +53,9 @@ export function App(): React.ReactElement {
         }
         setIsLoading(false);
         setIsPublishing(false);
+        if (msg.payload.linkedinConnected) {
+          setIsConnectingLinkedIn(false);
+        }
         setError(null);
       } else if (msg.type === 'extension:loading') {
         setIsLoading(msg.isLoading);
@@ -59,10 +65,16 @@ export function App(): React.ReactElement {
         if (typeof msg.progress === 'number') {
           setLoadingProgress(msg.progress);
         }
+      } else if (msg.type === 'extension:success') {
+        setIsLoading(false);
+        setIsPublishing(false);
+        setIsConnectingLinkedIn(false);
+        setSuccessPopup({ title: msg.title, message: msg.message });
       } else if (msg.type === 'extension:error') {
         setError(msg.message);
         setIsLoading(false);
         setIsPublishing(false);
+        setIsConnectingLinkedIn(false);
       }
     };
 
@@ -73,6 +85,17 @@ export function App(): React.ReactElement {
       window.removeEventListener('message', handleMessage);
     };
   }, []);
+
+  useEffect(() => {
+    if (!isConnectingLinkedIn) {
+      setConnectSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setConnectSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isConnectingLinkedIn]);
 
   const navigate = (section: NavSectionId) => {
     vscode.postMessage({ type: 'webview:navigate', section });
@@ -256,7 +279,13 @@ export function App(): React.ReactElement {
             linkedinMemberUrn={state.linkedinMemberUrn}
             linkedinAvatarUrl={state.linkedinAvatarUrl}
             publishingHistory={state.publishingHistory}
-            onSignIn={() => vscode.postMessage({ type: 'webview:signInWithLinkedIn' })}
+            isConnecting={isConnectingLinkedIn}
+            connectSeconds={connectSeconds}
+            onSignIn={() => {
+              setError(null);
+              setIsConnectingLinkedIn(true);
+              vscode.postMessage({ type: 'webview:signInWithLinkedIn' });
+            }}
             onDisconnect={() => vscode.postMessage({ type: 'webview:disconnectLinkedIn' })}
             onGoToPostStudio={() => navigate('post-studio')}
             onRevokePost={(historyId) => vscode.postMessage({ type: 'webview:revokePost', historyId })}
@@ -264,6 +293,34 @@ export function App(): React.ReactElement {
           />
         )}
       </main>
+
+      {successPopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dev2share-success-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-success/40 bg-panel p-6 shadow-2xl space-y-4 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-success/15 border border-success/40 text-success text-xl font-bold">
+              ✓
+            </div>
+            <div className="space-y-1.5">
+              <h3 id="dev2share-success-title" className="text-base font-semibold text-fg">
+                {successPopup.title}
+              </h3>
+              <p className="text-xs text-muted leading-relaxed">{successPopup.message}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSuccessPopup(null)}
+              className="w-full rounded-xl bg-success hover:opacity-90 px-4 py-2 text-xs font-semibold text-white transition-opacity"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

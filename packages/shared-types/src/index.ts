@@ -380,4 +380,5 @@ export type WebviewToExtensionMessage =
 export type ExtensionToWebviewMessage =
   | { type: 'extension:state'; payload: DashboardState }
   | { type: 'extension:loading'; isLoading: boolean; statusText?: string; progress?: number }
+  | { type: 'extension:success'; title: string; message: string }
   | { type: 'extension:error'; message: string };

@@ -20,6 +20,8 @@ interface LinkedInAccountPageProps {
   linkedinMemberUrn: string | null;
   linkedinAvatarUrl?: string | null;
   publishingHistory: PublishingHistoryRecord[];
+  isConnecting?: boolean;
+  connectSeconds?: number;
   onSignIn: () => void;
   onDisconnect: () => void;
   onGoToPostStudio: () => void;
@@ -33,6 +35,8 @@ export function LinkedInAccountPage({
   linkedinMemberUrn,
   linkedinAvatarUrl,
   publishingHistory,
+  isConnecting = false,
+  connectSeconds = 0,
   onSignIn,
   onDisconnect,
   onGoToPostStudio,
@@ -124,12 +128,33 @@ export function LinkedInAccountPage({
             <div className="space-y-2.5 pt-1">
               <button
                 type="button"
+                disabled={isConnecting}
                 onClick={onSignIn}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-linkedin hover:bg-linkedinHover text-white text-xs font-semibold shadow-md shadow-linkedin/25 transition-colors"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-linkedin hover:bg-linkedinHover disabled:opacity-70 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-md shadow-linkedin/25 transition-colors"
               >
-                <LinkedInIcon className="h-4 w-4" />
-                Continue with LinkedIn
+                {isConnecting ? (
+                  <span className="h-4 w-4 rounded-full border-2 border-white border-t-transparent animate-spin" />
+                ) : (
+                  <LinkedInIcon className="h-4 w-4" />
+                )}
+                {isConnecting
+                  ? `Connecting to LinkedIn... (${connectSeconds}s)`
+                  : 'Continue with LinkedIn'}
               </button>
+              {isConnecting && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="mx-auto max-w-md rounded-xl border border-linkedin/35 bg-linkedin/10 px-4 py-2.5 text-xs text-fg space-y-1"
+                >
+                  <p className="font-medium text-linkedin">
+                    Signing in to LinkedIn — elapsed {connectSeconds}s
+                  </p>
+                  <p className="text-[11px] text-muted">
+                    Waking the sign-in service typically takes 25–50 seconds on first request, then your browser will open to approve LinkedIn access.
+                  </p>
+                </div>
+              )}
               <p className="flex items-center justify-center gap-1.5 text-[11px] text-muted">
                 <ShieldCheck className="h-3.5 w-3.5 text-purpleSoft" />
                 Authentication opens in your OS default browser. Dev2Share never asks for your password.

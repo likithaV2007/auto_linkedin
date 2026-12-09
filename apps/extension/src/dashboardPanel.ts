@@ -832,8 +832,13 @@ export class DashboardPanelManager implements vscode.Disposable {
       });
 
       this.postState();
+      this.postMessage({
+        type: 'extension:success',
+        title: 'Successfully Logged In!',
+        message: `Connected to LinkedIn as ${this.linkedinMemberName}. You are ready to publish posts.`,
+      });
       void vscode.window.showInformationMessage(
-        `Dev2Share: Connected to LinkedIn as ${this.linkedinMemberName}.`,
+        `Dev2Share: Successfully logged in to LinkedIn as ${this.linkedinMemberName}.`,
       );
     } catch (err) {
       loopback.close();
@@ -961,7 +966,12 @@ export class DashboardPanelManager implements vscode.Disposable {
       );
       this.activeSection = 'linkedin-settings';
       this.postState();
-      void vscode.window.showInformationMessage(`Dev2Share: Published to LinkedIn (${postId}).`);
+      this.postMessage({
+        type: 'extension:success',
+        title: 'Successfully Published!',
+        message: 'Your post has been published to LinkedIn.',
+      });
+      void vscode.window.showInformationMessage(`Dev2Share: Successfully published to LinkedIn (${postId}).`);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error('LinkedIn publish failed', message);
