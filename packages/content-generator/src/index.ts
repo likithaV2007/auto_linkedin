@@ -49,21 +49,21 @@ export class HashtagGenerator {
 
 export class PostTemplateManager {
   public buildHook(projectName: string, style: PostStyle, includeEmojis: boolean): string {
-    const prefix = includeEmojis ? '🚀 ' : '';
+    const e = includeEmojis;
     switch (style) {
       case 'technical-showcase':
-        return `${prefix}Under the hood of ${projectName}: architecture & engineering highlights.`;
+        return `${e ? '⚙️ ' : ''}Under the hood of ${projectName}: architecture & engineering highlights.${e ? ' 🔧' : ''}`;
       case 'development-journey':
-        return `${prefix}What I learned building ${projectName}.`;
+        return `${e ? '🧭 ' : ''}What I learned building ${projectName}.${e ? ' 💭' : ''}`;
       case 'new-project-launch':
-        return `${prefix}Introducing ${projectName}.`;
+        return `${e ? '🎉 ' : ''}Introducing ${projectName}!${e ? ' 🚀' : ''}`;
       case 'portfolio-showcase':
-        return `${prefix}Project Spotlight: ${projectName}.`;
+        return `${e ? '🌟 ' : ''}Project Spotlight: ${projectName}.${e ? ' ✨' : ''}`;
       case 'learning-achievement':
-        return `${prefix}Milestone reached on ${projectName}!`;
+        return `${e ? '🏆 ' : ''}Milestone reached on ${projectName}!${e ? ' 🎯' : ''}`;
       case 'professional-announcement':
       default:
-        return `${prefix}Excited to share my latest work on ${projectName}.`;
+        return `${e ? '🚀 ' : ''}Excited to share my latest work on ${projectName}!${e ? ' ✨' : ''}`;
     }
   }
 }
@@ -142,8 +142,23 @@ export class PostGenerationService {
     const frameworks = analysis?.frameworks?.length ? analysis.frameworks : project.frameworks;
 
     const hook = this.templates.buildHook(projectName, options.style, options.includeEmojis);
+    const bullet = options.includeEmojis ? '✅ ' : '- ';
     const verifiedFeatures =
-      analysis?.features?.map((f) => `- ${f.claim}`).slice(0, 4) ?? [];
+      analysis?.features?.map((f) => `${bullet}${f.claim}`).slice(0, 4) ?? [];
+
+    const fallbackHighlights: string[] = [];
+    if (verifiedFeatures.length === 0) {
+      if (technologies.length > 0) {
+        fallbackHighlights.push(`${bullet}Core stack: ${technologies.join(', ')}`);
+      }
+      if (frameworks.length > 0) {
+        fallbackHighlights.push(`${bullet}Frameworks & tooling: ${frameworks.join(', ')}`);
+      }
+      if (project.gitBranch) {
+        fallbackHighlights.push(`${bullet}Active branch: ${project.gitBranch}`);
+      }
+    }
+    const highlights = verifiedFeatures.length > 0 ? verifiedFeatures : fallbackHighlights;
 
     const techLine =
       technologies.length > 0 || frameworks.length > 0
@@ -167,27 +182,28 @@ export class PostGenerationService {
       day: 'numeric',
     });
 
+    const e = options.includeEmojis;
     const parts = [
       hook,
       '',
-      `📌 Project: ${projectName}`,
-      `🧩 Category: ${project.projectType}`,
-      `📅 Date: ${postDate}`,
-      ...(options.developedBy ? [`👩‍💻 Created By: ${options.developedBy}`] : []),
-      ...(options.teamCrew ? [`👥 Team / Crew: ${options.teamCrew}`] : []),
+      `${e ? '📌 ' : ''}Project: ${projectName}`,
+      `${e ? '🧩 ' : ''}Category: ${project.projectType}`,
+      `${e ? '📅 ' : ''}Date: ${postDate}`,
+      ...(options.developedBy ? [`${e ? '👩‍💻 ' : ''}Created By: ${options.developedBy}`] : []),
+      ...(options.teamCrew ? [`${e ? '👥 ' : ''}Team / Crew: ${options.teamCrew}`] : []),
       '',
-      `❓ Why This Matters (The Problem):`,
+      `${e ? '❓ ' : ''}Why This Matters (The Problem):`,
       problemStatement,
       '',
-      `💡 What We Built & Why (Solution):`,
+      `${e ? '💡 ' : ''}What We Built & Why (Solution):`,
       description,
-      ...(verifiedFeatures.length > 0 ? ['', '✨ Key Highlights:', ...verifiedFeatures] : []),
-      ...(techLine ? ['', `🛠️ ${techLine}`] : []),
-      ...(options.attachedMediaSummary ? ['', `🎬 ${options.attachedMediaSummary}`] : []),
-      ...(validGithubUrl ? ['', `🔗 Project Link: ${validGithubUrl}`] : []),
+      ...(highlights.length > 0 ? ['', `${e ? '✨ ' : ''}Key Highlights:`, ...highlights] : []),
+      ...(techLine ? ['', `${e ? '🛠️ ' : ''}${techLine}`] : []),
+      ...(options.attachedMediaSummary ? ['', `${e ? '🎬 ' : ''}${options.attachedMediaSummary}`] : []),
+      ...(validGithubUrl ? ['', `${e ? '🔗 ' : ''}Project Link: ${validGithubUrl}`] : []),
       '',
-      'Feedback, ideas, and questions from everyone are always welcome!',
-      ...(hashtags.length > 0 ? ['', hashtags.join(' ')] : []),
+      `${e ? '💬 ' : ''}Feedback, ideas, and questions from everyone are always welcome!${e ? ' 🙌' : ''}`,
+      ...(hashtags.length > 0 ? ['', `${e ? '🏷️ ' : ''}${hashtags.join(' ')}`] : []),
     ];
 
     const fullText = parts.join('\n').slice(0, LINKEDIN_MAX_CHARS);

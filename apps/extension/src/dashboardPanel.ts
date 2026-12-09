@@ -66,6 +66,7 @@ export class DashboardPanelManager implements vscode.Disposable {
   private aiProvider: AIProviderId = 'gemini';
   private aiModel = 'gemini-2.5-flash';
   private aiKeyConfigured = false;
+  private hasPromptedForAiKey = false;
   private aiAnalysis: ProjectAnalysisResult | null = null;
   private readonly aiAnalysisService = new ProjectAnalysisService();
   private linkedinAccessToken: string | null = null;
@@ -542,8 +543,38 @@ export class DashboardPanelManager implements vscode.Disposable {
     await this.context.secrets?.store(`dev2linkedin.aiKey.${provider}`, apiKey);
     this.aiProvider = provider;
     this.aiKeyConfigured = true;
+    this.hasPromptedForAiKey = false;
     this.postState();
     void vscode.window.showInformationMessage(`Dev2Share: Saved API key for ${provider} in SecretStorage.`);
+  }
+
+  private async promptForApiKeyOnce(): Promise<void> {
+    if (this.hasPromptedForAiKey) return;
+    this.hasPromptedForAiKey = true;
+
+    const entry = AI_MODEL_CATALOG.find((p) => p.id === this.aiProvider) ?? AI_MODEL_CATALOG[0];
+    const choice = await vscode.window.showWarningMessage(
+      `Dev2Share: We cannot run AI generation without a working API key (and local Ollama is not running). Provide a free ${entry.name} API key?`,
+      'Enter API Key',
+      'Get Free API Key',
+    );
+
+    if (choice === 'Get Free API Key') {
+      void vscode.env.openExternal(vscode.Uri.parse(entry.keyPortalUrl));
+      return;
+    }
+
+    if (choice === 'Enter API Key') {
+      const entered = await vscode.window.showInputBox({
+        prompt: `Paste your ${entry.name} API key (stored securely in SecretStorage)`,
+        password: true,
+        ignoreFocusOut: true,
+      });
+      if (entered && entered.trim().length > 0) {
+        this.cloudAiConsent = true;
+        await this.saveAiKey(entry.id, entered.trim());
+      }
+    }
   }
 
   private async handleGeneratePost(
@@ -554,20 +585,50 @@ export class DashboardPanelManager implements vscode.Disposable {
     if (!selected) return;
 
     await this.syncAiKeyStatus();
-    const isLocalOllama = this.aiProvider === 'ollama';
-    const canRunAi = isLocalOllama || (this.aiKeyConfigured && this.cloudAiConsent);
+    const manifest = buildSanitizedProjectManifest(selected, true);
 
-    if (canRunAi) {
-      try {
-        const apiKey = isLocalOllama
-          ? ''
-          : ((await this.context.secrets?.get(`dev2linkedin.aiKey.${this.aiProvider}`)) ?? '');
-        const provider = createAIProvider(this.aiProvider, apiKey, this.aiModel);
-        const manifest = buildSanitizedProjectManifest(selected, true);
-        this.aiAnalysis = await this.aiAnalysisService.analyse(provider, manifest, []);
-      } catch (err) {
-        this.logger.warn('AI analysis failed; falling back to local generation', err);
+    const candidates: Array<{ providerId: AIProviderId; model: string; apiKey: string }> = [];
+    const addCandidate = async (providerId: AIProviderId, model: string) => {
+      if (candidates.some((c) => c.providerId === providerId)) return;
+      if (providerId === 'ollama') {
+        candidates.push({ providerId, model, apiKey: '' });
+        return;
       }
+      if (!this.cloudAiConsent) return;
+      const key = (await this.context.secrets?.get(`dev2linkedin.aiKey.${providerId}`))?.trim();
+      if (key) {
+        candidates.push({ providerId, model, apiKey: key });
+      }
+    };
+
+    await addCandidate(this.aiProvider, this.aiModel);
+    for (const entry of AI_MODEL_CATALOG) {
+      await addCandidate(entry.id, entry.models[0]?.id ?? '');
+    }
+
+    let aiSucceeded = false;
+    for (let i = 0; i < candidates.length; i++) {
+      const cand = candidates[i];
+      try {
+        const provider = createAIProvider(cand.providerId, cand.apiKey, cand.model);
+        this.aiAnalysis = await this.aiAnalysisService.analyse(provider, manifest, []);
+        aiSucceeded = true;
+        if (i > 0) {
+          this.aiProvider = cand.providerId;
+          this.aiModel = cand.model;
+          await this.syncAiKeyStatus();
+          void vscode.window.showInformationMessage(
+            `Dev2Share: Primary AI model failed; automatically switched to ${cand.providerId} (${cand.model}).`,
+          );
+        }
+        break;
+      } catch (err) {
+        this.logger.warn(`AI provider ${cand.providerId} (${cand.model}) failed`, err);
+      }
+    }
+
+    if (!aiSucceeded) {
+      void this.promptForApiKeyOnce();
     }
 
     const customDesc = selected.brainstorm || selected.readmeSummary || selected.description || '';
