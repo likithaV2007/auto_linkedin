@@ -102,6 +102,31 @@ export class PostValidator {
   }
 }
 
+function formatCategory(rawType: string): string {
+  const map: Record<string, string> = {
+    nodejs: 'Node.js',
+    nextjs: 'Next.js',
+    react: 'React',
+    vue: 'Vue.js',
+    angular: 'Angular',
+    flutter: 'Flutter',
+    dart: 'Dart',
+    python: 'Python',
+    django: 'Django',
+    fastapi: 'FastAPI',
+    flask: 'Flask',
+    java: 'Java',
+    'spring-boot': 'Spring Boot',
+    rust: 'Rust',
+    go: 'Go',
+    php: 'PHP',
+    laravel: 'Laravel',
+    dotnet: '.NET',
+    csharp: 'C#',
+  };
+  return map[rawType.toLowerCase()] ?? rawType;
+}
+
 export class PostGenerationService {
   private readonly templates = new PostTemplateManager();
   private readonly hashtagGen = new HashtagGenerator();
@@ -187,7 +212,7 @@ export class PostGenerationService {
       hook,
       '',
       `${e ? '📌 ' : ''}Project: ${projectName}`,
-      `${e ? '🧩 ' : ''}Category: ${project.projectType}`,
+      `${e ? '🧩 ' : ''}Category: ${formatCategory(project.projectType)}`,
       `${e ? '📅 ' : ''}Date: ${postDate}`,
       ...(options.developedBy ? [`${e ? '👩‍💻 ' : ''}Created By: ${options.developedBy}`] : []),
       ...(options.teamCrew ? [`${e ? '👥 ' : ''}Team / Crew: ${options.teamCrew}`] : []),

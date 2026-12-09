@@ -631,7 +631,10 @@ export class DashboardPanelManager implements vscode.Disposable {
       void this.promptForApiKeyOnce();
     }
 
-    const customDesc = selected.brainstorm || selected.readmeSummary || selected.description || '';
+    const customDesc =
+      aiSucceeded && this.aiAnalysis?.description
+        ? this.aiAnalysis.description
+        : selected.brainstorm || selected.readmeSummary || selected.description || '';
     const selectedMedia = this.getMergedMedia().filter((m) => m.selected);
     const hasImages = selectedMedia.some((m) => m.kind === 'image' || m.kind === 'logo');
     const hasVideo = selectedMedia.some((m) => m.kind === 'video');
