@@ -384,7 +384,7 @@ export async function fetchAvailableGeminiModels(
           m.name.startsWith('models/gemini-') &&
           Array.isArray(m.supportedGenerationMethods) &&
           m.supportedGenerationMethods.includes('generateContent') &&
-          !/(?:embedding|imagen|tts|native-audio|image|aqa|vision|bisect|gemini-1\.|gemini-2\.0|gemini-2\.5-(?:flash|pro)$)/i.test(
+          !/(?:embedding|imagen|tts|native-audio|-image|aqa|vision|bisect|robotics|computer-use|deep-research|gemini-1\.)/i.test(
             m.name,
           ),
       )

@@ -832,13 +832,14 @@ export class DashboardPanelManager implements vscode.Disposable {
       const fallbackModels = [
         ...dynamicList.map((m) => m.id),
         ...(sameProviderEntry?.models.map((m) => m.id) ?? []),
+        ...(this.aiProvider === 'gemini' ? ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'] : []),
       ];
       let addedSameProvider = 0;
       for (const mId of fallbackModels) {
         if (mId === this.aiModel) continue;
         pushCandidate(this.aiProvider, mId, this.aiApiKey);
         addedSameProvider += 1;
-        if (addedSameProvider >= 3) break;
+        if (addedSameProvider >= 6) break;
       }
     }
 
@@ -860,7 +861,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       }
     }
 
-    return candidates.slice(0, 8);
+    return candidates.slice(0, 10);
   }
 
   private async runAiProjectAnalysis(

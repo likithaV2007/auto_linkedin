@@ -1,0 +1,71 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: dev2share
+      POSTGRES_USER: dev2share
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_prod}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../apps/backend/migrations/001_multi_tenant_schema.sql:/docker-entrypoint-initdb.d/001_multi_tenant_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dev2share"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    env_file:
+      - .env.example
+    environment:
+      PORT: 4100
+      DATABASE_URL: postgres://dev2share:${POSTGRES_PASSWORD:-change_me_in_prod}@postgres:5432/dev2share
+      REDIS_URL: redis://redis:6379
+      WORKER_CONCURRENCY: 8
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: 2
+    ports:
+      - "4100:4100"
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    command: ["node", "apps/backend/dist/index.js"]
+    env_file:
+      - .env.example
+    environment:
+      PORT: 4101
+      DATABASE_URL: postgres://dev2share:${POSTGRES_PASSWORD:-change_me_in_prod}@postgres:5432/dev2share
+      REDIS_URL: redis://redis:6379
+      WORKER_CONCURRENCY: 16
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: 2
+
+volumes:
+  pgdata:
+  redisdata:
