@@ -162,13 +162,33 @@ export class ProjectAnalysisService {
     const systemPrompt = this.promptManager.buildSystemPrompt();
     const userPrompt = this.promptManager.buildUserPrompt(manifest, approvedExcerpts);
 
-    const response = await this.retryManager.execute(() =>
-      provider.complete({ systemPrompt, userPrompt, maxTokens: 2000 }),
-    );
+    let validated: ProjectAnalysisResult | undefined;
+    let lastInvalidErr: unknown;
+    for (let jsonAttempt = 0; jsonAttempt < 2; jsonAttempt++) {
+      const effectiveUserPrompt =
+        jsonAttempt === 0
+          ? userPrompt
+          : `${userPrompt}\n\nIMPORTANT: Your previous response was not valid JSON. Respond with ONLY one raw JSON object starting with { and ending with }, with no extra text or markdown.`;
 
-    this.tokenTracker.record(provider.id, response.promptTokens, response.completionTokens);
+      const response = await this.retryManager.execute(() =>
+        provider.complete({ systemPrompt, userPrompt: effectiveUserPrompt, maxTokens: 4096 }),
+      );
 
-    const validated = this.validator.validate(response.content, manifest.projectId, provider.id);
+      this.tokenTracker.record(provider.id, response.promptTokens, response.completionTokens);
+
+      try {
+        validated = this.validator.validate(response.content, manifest.projectId, provider.id);
+        break;
+      } catch (err) {
+        lastInvalidErr = err;
+        if (!(err instanceof AIProviderError) || err.code !== 'invalid_output' || jsonAttempt === 1) {
+          throw err;
+        }
+      }
+    }
+    if (!validated) {
+      throw lastInvalidErr;
+    }
     const localEvidence = this.evidenceExtractor.extractLocalEvidence(manifest, approvedExcerpts);
     validated.evidenceSources = Array.from(new Set([...validated.evidenceSources, ...localEvidence]));
 

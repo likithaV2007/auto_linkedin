@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   AI_MODEL_CATALOG,
+  type AIModelOption,
   type AIProviderId,
   type CompletionEvent,
   type DashboardState,
@@ -18,6 +19,8 @@ import {
 } from '@dev2linkedin/shared-types';
 import {
   createAIProvider,
+  fetchAvailableGeminiModels,
+  fetchAvailableOllamaModels,
   ProjectAnalysisService,
   verifyProviderApiKey,
 } from '@dev2linkedin/ai-analysis';
@@ -49,6 +52,7 @@ import {
 import { DraftManager, PostGenerationService } from '@dev2linkedin/content-generator';
 import { RepositoryHistory } from '@dev2linkedin/github-integration';
 import {
+  ActionAuthorizationService,
   ApprovalRepository,
   ApprovalService,
   HistoryManager,
@@ -69,7 +73,8 @@ export class DashboardPanelManager implements vscode.Disposable {
   private githubUploadManifest: GitHubUploadManifest | null = null;
   private cloudAiConsent = false;
   private aiProvider: AIProviderId = 'gemini';
-  private aiModel = 'gemini-2.5-flash';
+  private aiModel = 'gemini-3.6-flash';
+  private dynamicModels: Partial<Record<AIProviderId, AIModelOption[]>> = {};
   private aiKeyConfigured = false;
   private aiApiKey = '';
   private hasPromptedForAiKey = false;
@@ -85,6 +90,7 @@ export class DashboardPanelManager implements vscode.Disposable {
   private loadingStatusText = 'Scanning project files, logo, and tech stack...';
   private loadingProgress = 0;
   private activeRefreshPromise: Promise<ProjectManifest[]> | null = null;
+  private activeGeneratePromise: Promise<void> | null = null;
   private readonly idempotencyManager = new IdempotencyManager();
   private readonly identityService = new MemberIdentityService();
   private readonly tokenExpiry = new TokenExpiryManager();
@@ -93,6 +99,7 @@ export class DashboardPanelManager implements vscode.Disposable {
   private readonly repoHistory = new RepositoryHistory();
   private readonly approvalRepo = new ApprovalRepository();
   private readonly approvalService = new ApprovalService(this.approvalRepo);
+  private readonly actionAuthService = new ActionAuthorizationService(this.approvalRepo);
   private readonly publishingHistory = new HistoryManager();
   private readonly ideAdapter = new IdeCompatibilityAdapter();
   private readonly securityScanner = new SecurityScanner();
@@ -117,6 +124,18 @@ export class DashboardPanelManager implements vscode.Disposable {
     const savedDrafts = this.context.globalState?.get<unknown>('dev2linkedin.drafts');
     if (savedDrafts) {
       this.draftManager.restoreSnapshot(savedDrafts);
+    }
+    const savedProvider = this.context.globalState?.get<AIProviderId>('dev2linkedin.aiProvider');
+    const savedModel = this.context.globalState?.get<string>('dev2linkedin.aiModel');
+    if (savedProvider && AI_MODEL_CATALOG.some((p) => p.id === savedProvider)) {
+      this.aiProvider = savedProvider;
+      const entry = AI_MODEL_CATALOG.find((p) => p.id === savedProvider);
+      if (savedModel && !/^gemini-(?:1\.|2\.0|2\.5-(?:flash|pro)$)/i.test(savedModel)) {
+        this.aiModel = savedModel;
+      } else if (entry?.models[0]?.id) {
+        this.aiModel = entry.models[0].id;
+        void this.context.globalState?.update('dev2linkedin.aiModel', this.aiModel);
+      }
     }
   }
 
@@ -173,7 +192,20 @@ export class DashboardPanelManager implements vscode.Disposable {
     this.panel.webview.html = this.getHtmlForWebview(this.panel.webview, webviewDistUri);
   }
 
+  private lastAnalyseBlockedByKey = false;
+  private lastAnalyseFailed = false;
+
+  public wasAnalyseBlockedByMissingKey(): boolean {
+    return this.lastAnalyseBlockedByKey;
+  }
+
+  public wasLastAnalyseFailed(): boolean {
+    return this.lastAnalyseFailed;
+  }
+
   public async refreshProjects(options: { autoCapture?: boolean } = {}): Promise<ProjectManifest[]> {
+    this.lastAnalyseBlockedByKey = false;
+    this.lastAnalyseFailed = false;
     if (this.activeRefreshPromise) {
       if (!options.autoCapture) {
         return this.activeRefreshPromise;
@@ -182,6 +214,30 @@ export class DashboardPanelManager implements vscode.Disposable {
     }
 
     if (options.autoCapture) {
+      await this.syncAiKeyStatus();
+      const chosenEntry = AI_MODEL_CATALOG.find((p) => p.id === this.aiProvider) ?? AI_MODEL_CATALOG[0];
+      let hasUsableKey = this.aiKeyConfigured;
+      if (this.aiProvider === 'ollama' && !hasUsableKey) {
+        const ollamaCheck = await verifyProviderApiKey('ollama', '');
+        hasUsableKey = ollamaCheck.valid;
+      }
+      if (!hasUsableKey) {
+        this.lastAnalyseBlockedByKey = true;
+        const msg =
+          this.aiProvider === 'ollama'
+            ? `Please provide your Ollama Cloud API key (ollama.com) or start local Ollama on http://localhost:11434 before running Analyse Project (${this.aiModel}).`
+            : `Please provide an API key for ${chosenEntry.name} (${this.aiModel}) before running Analyse Project.`;
+        this.aiAnalysisError = msg;
+        this.postState();
+        this.postMessage({
+          type: 'extension:apiKeyRequired',
+          provider: this.aiProvider,
+          message: msg,
+        });
+        void this.promptForApiKeyModal(msg);
+        return [];
+      }
+
       this.aiAnalysis = null;
       this.aiAnalysisError = null;
       this.inaccessibleRoutes = [];
@@ -193,6 +249,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       this.postMessage({
         type: 'extension:loading',
         isLoading: true,
+        title: 'Analysing Project',
         statusText: stageText,
         progress: percent,
       });
@@ -217,28 +274,35 @@ export class DashboardPanelManager implements vscode.Disposable {
         const rawProjects = await scanWorkspace(workspace.path, workspace.name ?? 'workspace', {
           trusted,
         });
-        this.detectedProjects = this.aggregateToMainProject(rawProjects, workspace.name);
+        const candidateProjects = this.aggregateToMainProject(rawProjects, workspace.name);
+        const candidateSelected =
+          candidateProjects.find((p) => p.projectId === this.selectedProjectId) ?? candidateProjects[0];
+
+        if (candidateSelected && options.autoCapture) {
+          emitProgress(26, 'Scanning source files & security boundaries...');
+          const aiResult = await this.runAiProjectAnalysis(candidateSelected, workspace.path, emitProgress);
+          if (!aiResult.ok) {
+            const errMsg = `AI analysis failed (${aiResult.error ?? 'Unknown error'}).`;
+            this.lastAnalyseFailed = true;
+            this.aiAnalysis = null;
+            this.aiAnalysisError = errMsg;
+            this.detectedProjects = [];
+            this.selectedProjectId = null;
+            this.uploadedMedia = [];
+            this.postMessage({ type: 'extension:loading', isLoading: false, statusText: '', progress: 0 });
+            this.postMessage({ type: 'extension:error', message: errMsg });
+            void vscode.window.showErrorMessage(`Dev2Share: ${errMsg}`, { modal: true });
+            return [];
+          }
+          this.aiAnalysisError = null;
+        }
+
+        this.detectedProjects = candidateProjects;
         if (
           this.detectedProjects.length > 0 &&
           !this.detectedProjects.some((p) => p.projectId === this.selectedProjectId)
         ) {
           this.selectedProjectId = this.detectedProjects[0].projectId;
-        }
-
-        const selectedProj = this.getSelectedProject();
-        if (selectedProj) {
-          emitProgress(26, 'Scanning source files & security boundaries...');
-          const aiResult = await this.runAiProjectAnalysis(selectedProj, workspace.path, emitProgress);
-          if (!aiResult.ok) {
-            this.aiAnalysisError = aiResult.error ?? 'AI analysis failed.';
-            if (!this.aiKeyConfigured && options.autoCapture) {
-              void this.promptForApiKeyOnce();
-            } else if (aiResult.error && options.autoCapture) {
-              void vscode.window.showWarningMessage(`Dev2Share AI analysis failed: ${aiResult.error}`);
-            }
-          } else {
-            this.aiAnalysisError = null;
-          }
         }
 
         if (options.autoCapture) {
@@ -399,9 +463,6 @@ export class DashboardPanelManager implements vscode.Disposable {
           });
         } else {
           this.postState();
-          if (this.detectedProjects.length === 0) {
-            void this.refreshProjects();
-          }
         }
         break;
       case 'webview:refresh':
@@ -426,6 +487,13 @@ export class DashboardPanelManager implements vscode.Disposable {
             target.teamCrew = msg.teamCrew;
           }
           target.brainstorm = msg.brainstorm;
+          const selectedProject = this.getSelectedProject();
+          if (selectedProject) {
+            this.approvalService.invalidateForModifiedPayload(
+              selectedProject.projectId,
+              'linkedin-text-publish',
+            );
+          }
           this.postState();
         }
         break;
@@ -446,6 +514,13 @@ export class DashboardPanelManager implements vscode.Disposable {
                 item.selected = false;
               }
             }
+          }
+          const selectedProject = this.getSelectedProject();
+          if (selectedProject) {
+            this.approvalService.invalidateForModifiedPayload(
+              selectedProject.projectId,
+              'linkedin-text-publish',
+            );
           }
           this.postState();
         }
@@ -474,12 +549,16 @@ export class DashboardPanelManager implements vscode.Disposable {
         if (entry && !entry.models.some((m) => m.id === this.aiModel)) {
           this.aiModel = entry.models[0]?.id ?? this.aiModel;
         }
+        void this.context.globalState?.update('dev2linkedin.aiProvider', this.aiProvider);
+        void this.context.globalState?.update('dev2linkedin.aiModel', this.aiModel);
         void this.syncAiKeyStatus().then(() => this.postState());
         break;
       }
       case 'webview:setAiConfig':
         this.aiProvider = msg.provider;
         this.aiModel = msg.model;
+        void this.context.globalState?.update('dev2linkedin.aiProvider', this.aiProvider);
+        void this.context.globalState?.update('dev2linkedin.aiModel', this.aiModel);
         void this.syncAiKeyStatus().then(() => this.postState());
         break;
       case 'webview:saveAiKey':
@@ -493,14 +572,26 @@ export class DashboardPanelManager implements vscode.Disposable {
         break;
       }
       case 'webview:generatePost': {
-        void this.handleGeneratePost(msg.style, msg.tone);
+        void this.handleGeneratePost(msg.style, msg.tone, {
+          targetAudience: msg.targetAudience,
+          length: msg.length,
+          mode: msg.mode,
+          currentDraftText: msg.currentDraftText,
+        });
         break;
       }
-      case 'webview:saveDraft':
-        this.draftManager.updateContent(msg.draftId, msg.fullText, msg.hashtags);
+      case 'webview:saveDraft': {
+        const saved = this.draftManager.updateContent(msg.draftId, msg.fullText, msg.hashtags);
+        if (saved) {
+          this.approvalService.invalidateForModifiedPayload(
+            saved.projectId,
+            'linkedin-text-publish',
+          );
+        }
         void this.context.globalState?.update('dev2linkedin.drafts', this.draftManager.exportSnapshot());
         this.postState();
         break;
+      }
       case 'webview:requestPostApproval': {
         const updated = this.draftManager.requestApproval(msg.draftId);
         if (updated) {
@@ -550,17 +641,37 @@ export class DashboardPanelManager implements vscode.Disposable {
     }
   }
 
-  private async syncAiKeyStatus(): Promise<void> {
-    if (this.aiProvider === 'ollama') {
-      this.aiKeyConfigured = true;
-      this.aiApiKey = '';
-      return;
+  private async refreshDynamicModelsForProvider(provider: AIProviderId, apiKey: string): Promise<void> {
+    if (provider === 'gemini') {
+      const liveModels = await fetchAvailableGeminiModels(apiKey);
+      if (liveModels.length > 0) {
+        this.dynamicModels.gemini = liveModels;
+        if (!liveModels.some((m) => m.id === this.aiModel)) {
+          this.aiModel = liveModels[0].id;
+          void this.context.globalState?.update('dev2linkedin.aiModel', this.aiModel);
+        }
+      }
+    } else if (provider === 'ollama') {
+      const liveModels = await fetchAvailableOllamaModels(apiKey);
+      if (liveModels.length > 0) {
+        this.dynamicModels.ollama = liveModels;
+        if (!liveModels.some((m) => m.id === this.aiModel)) {
+          this.aiModel = liveModels[0].id;
+          void this.context.globalState?.update('dev2linkedin.aiModel', this.aiModel);
+        }
+      }
     }
+  }
+
+  private async syncAiKeyStatus(): Promise<void> {
     const stored = await this.context.secrets?.get(`dev2linkedin.aiKey.${this.aiProvider}`);
     this.aiApiKey = stored?.trim() ?? '';
     this.aiKeyConfigured = this.aiApiKey.length > 0;
     if (this.aiKeyConfigured) {
       this.cloudAiConsent = true;
+      if (!this.dynamicModels[this.aiProvider] || this.dynamicModels[this.aiProvider]!.length === 0) {
+        await this.refreshDynamicModelsForProvider(this.aiProvider, this.aiApiKey);
+      }
     }
   }
 
@@ -568,7 +679,11 @@ export class DashboardPanelManager implements vscode.Disposable {
     if (!apiKey) {
       await this.context.secrets?.delete(`dev2linkedin.aiKey.${provider}`);
       if (this.aiProvider === provider) {
-        this.aiKeyConfigured = provider === 'ollama';
+        this.aiKeyConfigured = false;
+        this.aiApiKey = '';
+      }
+      if (provider === 'ollama') {
+        delete this.dynamicModels.ollama;
       }
       this.postState();
       return;
@@ -590,22 +705,24 @@ export class DashboardPanelManager implements vscode.Disposable {
     this.aiKeyConfigured = true;
     this.cloudAiConsent = true;
     this.hasPromptedForAiKey = false;
+    this.aiAnalysisError = null;
+    await this.refreshDynamicModelsForProvider(provider, apiKey);
+    void this.context.globalState?.update('dev2linkedin.aiProvider', this.aiProvider);
     this.postState();
     void vscode.window.showInformationMessage(`Dev2Share: ${provider} API key verified and saved!`);
   }
 
-  private async promptForApiKeyOnce(): Promise<void> {
-    if (this.hasPromptedForAiKey) return;
-    this.hasPromptedForAiKey = true;
-
+  private async promptForApiKeyModal(customMessage?: string): Promise<void> {
     const entry = AI_MODEL_CATALOG.find((p) => p.id === this.aiProvider) ?? AI_MODEL_CATALOG[0];
     const choice = await vscode.window.showWarningMessage(
-      `Dev2Share: We cannot run AI generation without a working API key (and local Ollama is not running). Provide a free ${entry.name} API key?`,
+      customMessage ??
+        `Please provide an API key for your use (${entry.name}) to run Analyse Project.`,
+      { modal: true },
       'Enter API Key',
-      'Get Free API Key',
+      'Get API Key',
     );
 
-    if (choice === 'Get Free API Key') {
+    if (choice === 'Get API Key') {
       void vscode.env.openExternal(vscode.Uri.parse(entry.keyPortalUrl));
       return;
     }
@@ -621,6 +738,12 @@ export class DashboardPanelManager implements vscode.Disposable {
         await this.saveAiKey(entry.id, entered.trim());
       }
     }
+  }
+
+  private async promptForApiKeyOnce(): Promise<void> {
+    if (this.hasPromptedForAiKey) return;
+    this.hasPromptedForAiKey = true;
+    await this.promptForApiKeyModal();
   }
 
   private async collectSafeExcerpts(
@@ -662,167 +785,218 @@ export class DashboardPanelManager implements vscode.Disposable {
       return { ok: false, error: 'Project context could not be collected from the workspace.' };
     }
 
-    const candidates: Array<{ providerId: AIProviderId; model: string; apiKey: string }> = [];
-    const addCandidate = async (providerId: AIProviderId, model: string) => {
-      if (candidates.some((c) => c.providerId === providerId)) return;
-      if (providerId === 'ollama') {
-        candidates.push({ providerId, model, apiKey: '' });
-        return;
+    const chosenEntry = AI_MODEL_CATALOG.find((p) => p.id === this.aiProvider) ?? AI_MODEL_CATALOG[0];
+    const usingLocalOllama = this.aiProvider === 'ollama' && this.aiApiKey.trim().length === 0;
+    if (!usingLocalOllama) {
+      if (!this.aiApiKey) {
+        return {
+          ok: false,
+          error: `Please provide an API key for ${chosenEntry.name} (${this.aiModel}).`,
+        };
       }
-      if (!this.cloudAiConsent) return;
-      const key = (await this.context.secrets?.get(`dev2linkedin.aiKey.${providerId}`))?.trim();
-      if (key) {
-        candidates.push({ providerId, model, apiKey: key });
-      }
-    };
-
-    await addCandidate(this.aiProvider, this.aiModel);
-    for (const entry of AI_MODEL_CATALOG) {
-      await addCandidate(entry.id, entry.models[0]?.id ?? '');
-    }
-
-    if (candidates.length === 0) {
-      return {
-        ok: false,
-        error: this.cloudAiConsent
-          ? 'No valid AI provider API key configured (and Ollama is not selected).'
-          : 'Cloud AI consent is disabled. Enable consent and save an AI API key to run real analysis.',
-      };
-    }
-
-    let lastError: string | undefined;
-    for (let i = 0; i < candidates.length; i++) {
-      const cand = candidates[i];
-      const manifest = buildSanitizedProjectManifest(
-        project,
-        cand.providerId === 'ollama' ? true : this.cloudAiConsent,
-      );
-      try {
-        emitProgress?.(44, `Analysing architecture & features via ${cand.providerId}...`);
-        const provider = createAIProvider(cand.providerId, cand.apiKey, cand.model);
-        const result = await this.aiAnalysisService.analyse(provider, manifest, excerpts);
-        emitProgress?.(54, 'Validating AI response against source evidence...');
-        this.aiAnalysis = result;
-
-        const workflowLines = result.userWorkflow?.length
-          ? `How it works:\n${result.userWorkflow.map((w, idx) => `${idx + 1}. ${w}`).join('\n')}`
-          : '';
-        const featureLines = result.features
-          .map((f) => `- ${f.claim} [${f.confidence ?? 'Confirmed'} • ${f.evidenceSource}]`)
-          .join('\n');
-        const limitationLines = result.limitations?.length
-          ? `Limitations / Open Items:\n${result.limitations.map((l) => `- ${l}`).join('\n')}`
-          : '';
-
-        const aiSummary = [
-          result.executiveSummary || result.description,
-          result.problemSolved ? `Problem it solves: ${result.problemSolved}` : '',
-          workflowLines,
-          result.architecture ? `How it's structured: ${result.architecture}` : '',
-          featureLines ? `Verified Features:\n${featureLines}` : '',
-          limitationLines,
-        ]
-          .filter(Boolean)
-          .join('\n\n');
-
-        project.brainstorm = aiSummary;
-        if (i > 0) {
-          this.aiProvider = cand.providerId;
-          this.aiModel = cand.model;
-          await this.syncAiKeyStatus();
-          void vscode.window.showInformationMessage(
-            `Dev2Share: Primary AI model failed; automatically switched to ${cand.providerId} (${cand.model}).`,
-          );
-        }
-        return { ok: true };
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`AI provider ${cand.providerId} (${cand.model}) failed`, err);
+      if (!this.cloudAiConsent) {
+        return {
+          ok: false,
+          error: `Please allow cloud AI analysis for ${chosenEntry.name} or provide your API key.`,
+        };
       }
     }
 
-    return { ok: false, error: lastError ?? 'AI analysis failed.' };
+    // Strictly use ONLY the user's chosen provider & model — never silently switch models.
+    const manifest = buildSanitizedProjectManifest(
+      project,
+      usingLocalOllama ? true : this.cloudAiConsent,
+    );
+    try {
+      emitProgress?.(44, `Analysing architecture & features via ${chosenEntry.name} (${this.aiModel})...`);
+      const provider = createAIProvider(this.aiProvider, this.aiApiKey, this.aiModel);
+      const result = await this.aiAnalysisService.analyse(provider, manifest, excerpts);
+      emitProgress?.(54, 'Validating AI response against source evidence...');
+      this.aiAnalysis = result;
+
+      const workflowLines = result.userWorkflow?.length
+        ? `How it works:\n${result.userWorkflow.map((w, idx) => `${idx + 1}. ${w}`).join('\n')}`
+        : '';
+      const featureLines = result.features
+        .map((f) => `- ${f.claim} [${f.confidence ?? 'Confirmed'} • ${f.evidenceSource}]`)
+        .join('\n');
+      const limitationLines = result.limitations?.length
+        ? `Limitations / Open Items:\n${result.limitations.map((l) => `- ${l}`).join('\n')}`
+        : '';
+
+      const aiSummary = [
+        result.executiveSummary || result.description,
+        result.problemSolved ? `Problem it solves: ${result.problemSolved}` : '',
+        workflowLines,
+        result.architecture ? `How it's structured: ${result.architecture}` : '',
+        featureLines ? `Verified Features:\n${featureLines}` : '',
+        limitationLines,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      project.brainstorm = aiSummary;
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Selected AI model ${this.aiProvider} (${this.aiModel}) failed`, err);
+      return { ok: false, error: msg };
+    }
   }
 
   private async handleGeneratePost(
     style: import('@dev2linkedin/shared-types').PostStyle,
     tone: 'professional' | 'storytelling' | 'technical',
+    extra: {
+      targetAudience?: string;
+      length?: 'short' | 'medium' | 'long';
+      mode?: import('@dev2linkedin/shared-types').PostRefinementMode;
+      currentDraftText?: string;
+    } = {},
   ): Promise<void> {
-    const selected = this.getSelectedProject();
-    if (!selected) return;
-
-    const workspace = detectWorkspaceInfo();
-    let aiSucceeded = Boolean(this.aiAnalysis && this.aiAnalysis.projectId === selected.projectId);
-    let aiError: string | undefined;
-    if (!aiSucceeded && workspace.available && workspace.path) {
-      const aiRes = await this.runAiProjectAnalysis(selected, workspace.path);
-      aiSucceeded = aiRes.ok;
-      aiError = aiRes.error;
+    if (this.activeGeneratePromise) {
+      return this.activeGeneratePromise;
     }
 
-    if (!aiSucceeded) {
-      if (!this.aiKeyConfigured) {
-        void this.promptForApiKeyOnce();
-      } else if (aiError) {
-        void vscode.window.showWarningMessage(`Dev2Share AI generation failed: ${aiError}`);
-      }
-    }
-
-    const customDesc =
-      aiSucceeded && (this.aiAnalysis?.executiveSummary || this.aiAnalysis?.description)
-        ? this.aiAnalysis.executiveSummary || this.aiAnalysis.description
-        : selected.brainstorm || selected.readmeSummary || selected.description || '';
-    const selectedMedia = this.getMergedMedia().filter((m) => m.selected);
-    const hasImages = selectedMedia.some((m) => m.kind === 'image' || m.kind === 'logo');
-    const hasVideo = selectedMedia.some((m) => m.kind === 'video');
-    const mediaParts: string[] = [];
-    if (hasImages) mediaParts.push('project visuals');
-    if (hasVideo) mediaParts.push('a full-process walkthrough demo video');
-    const attachedMediaSummary =
-      mediaParts.length > 0
-        ? `Attached ${mediaParts.join(' and ')} showcasing ${selected.projectName} in action.`
-        : undefined;
-
-    const genOptions: import('@dev2linkedin/shared-types').PostGenerationOptions = {
-      style,
-      tone,
-      length: 'medium',
-      language: 'en',
-      includeHashtags: true,
-      includeEmojis: true,
-      technicalDetail: tone === 'technical' ? 'high' : 'medium',
-      customDescription: customDesc,
-      problemStatement: aiSucceeded ? this.aiAnalysis?.problemSolved : undefined,
-      developedBy: selected.developedBy,
-      teamCrew: selected.teamCrew,
-      attachedMediaSummary,
+    const mode = extra.mode ?? 'generate';
+    const emitPostProgress = (progress: number, statusText: string) => {
+      this.loadingProgress = progress;
+      this.loadingStatusText = statusText;
+      this.postMessage({
+        type: 'extension:loading',
+        isLoading: true,
+        title: 'Preparing LinkedIn Post',
+        statusText,
+        progress,
+      });
     };
 
-    let draft: import('@dev2linkedin/shared-types').LinkedInPostDraft | null = null;
-    const canUseAiWriter =
-      this.aiProvider === 'ollama' || (this.cloudAiConsent && Boolean(this.aiApiKey));
-
-    if (canUseAiWriter) {
-      try {
-        const provider = createAIProvider(this.aiProvider, this.aiApiKey, this.aiModel);
-        draft = await this.postGen.generateWithAiProvider(
-          provider,
-          selected,
-          genOptions,
-          this.aiAnalysis,
-        );
-      } catch (err) {
-        this.logger.warn('AI post writer failed, falling back to structured narrative composer', err);
+    const run = async (): Promise<void> => {
+      const selected = this.getSelectedProject();
+      if (!selected) {
+        this.postMessage({ type: 'extension:loading', isLoading: false });
+        this.postMessage({
+          type: 'extension:error',
+          message: 'Please analyse a project first before generating a LinkedIn post.',
+        });
+        return;
       }
-    }
 
-    if (!draft) {
-      draft = this.postGen.generateFromProject(selected, genOptions, this.aiAnalysis);
-    }
-    this.draftManager.save(draft);
-    void this.context.globalState?.update('dev2linkedin.drafts', this.draftManager.exportSnapshot());
-    this.activeSection = 'post-studio';
-    this.postState();
+      try {
+        const modeStatus =
+          mode === 'regenerate-hook'
+            ? `Generating fresh opening hooks for ${selected.projectName}...`
+            : mode === 'improve-tone'
+              ? `Polishing professional tone for ${selected.projectName}...`
+              : mode === 'simplify-tech'
+                ? `Simplifying technical explanations for ${selected.projectName}...`
+                : `Preparing highlights and selected media for ${selected.projectName}...`;
+        emitPostProgress(12, modeStatus);
+
+        const workspace = detectWorkspaceInfo();
+        let aiSucceeded = Boolean(this.aiAnalysis && this.aiAnalysis.projectId === selected.projectId);
+        let aiError: string | undefined;
+        if (!aiSucceeded && workspace.available && workspace.path) {
+          emitPostProgress(24, `Analysing ${selected.projectName} with ${this.aiModel}...`);
+          const aiRes = await this.runAiProjectAnalysis(selected, workspace.path, (pct, stageText) => {
+            emitPostProgress(Math.min(55, Math.max(24, pct)), stageText);
+          });
+          aiSucceeded = aiRes.ok;
+          aiError = aiRes.error;
+        }
+
+        if (!aiSucceeded) {
+          if (!this.aiKeyConfigured) {
+            void this.promptForApiKeyOnce();
+          } else if (aiError) {
+            void vscode.window.showWarningMessage(`Dev2Share AI generation failed: ${aiError}`);
+          }
+        }
+
+        const customDesc =
+          aiSucceeded && (this.aiAnalysis?.executiveSummary || this.aiAnalysis?.description)
+            ? this.aiAnalysis.executiveSummary || this.aiAnalysis.description
+            : selected.brainstorm || selected.readmeSummary || selected.description || '';
+        const selectedMedia = this.getMergedMedia().filter((m) => m.selected);
+        const hasImages = selectedMedia.some((m) => m.kind === 'image' || m.kind === 'logo');
+        const hasVideo = selectedMedia.some((m) => m.kind === 'video');
+        const mediaParts: string[] = [];
+        if (hasImages) mediaParts.push('project visuals');
+        if (hasVideo) mediaParts.push('a full-process walkthrough demo video');
+        const attachedMediaSummary =
+          mediaParts.length > 0
+            ? `Attached ${mediaParts.join(' and ')} showcasing ${selected.projectName} in action.`
+            : undefined;
+
+        const existingDraftText =
+          extra.currentDraftText ?? this.draftManager.list()[0]?.fullText ?? '';
+
+        const genOptions: import('@dev2linkedin/shared-types').PostGenerationOptions = {
+          style,
+          tone,
+          length: extra.length ?? 'medium',
+          language: 'en',
+          includeHashtags: true,
+          includeEmojis: true,
+          technicalDetail: tone === 'technical' ? 'high' : 'medium',
+          customDescription: customDesc,
+          problemStatement: aiSucceeded ? this.aiAnalysis?.problemSolved : undefined,
+          developedBy: selected.developedBy,
+          teamCrew: selected.teamCrew,
+          attachedMediaSummary,
+          targetAudience: extra.targetAudience,
+          mode,
+          currentDraftText: existingDraftText,
+        };
+
+        let draft: import('@dev2linkedin/shared-types').LinkedInPostDraft | null = null;
+        const canUseAiWriter =
+          (this.aiProvider === 'ollama' && !this.aiApiKey) ||
+          (this.cloudAiConsent && Boolean(this.aiApiKey));
+
+        if (canUseAiWriter) {
+          const chosenEntry = AI_MODEL_CATALOG.find((p) => p.id === this.aiProvider) ?? AI_MODEL_CATALOG[0];
+          emitPostProgress(65, `Preparing your LinkedIn post via ${chosenEntry.name} (${this.aiModel})...`);
+          try {
+            const provider = createAIProvider(this.aiProvider, this.aiApiKey, this.aiModel);
+            draft = await this.postGen.generateWithAiProvider(
+              provider,
+              selected,
+              genOptions,
+              this.aiAnalysis,
+            );
+          } catch (err) {
+            this.logger.warn('AI post writer failed, falling back to structured narrative composer', err);
+            emitPostProgress(82, 'AI writer unavailable — composing structured LinkedIn draft...');
+          }
+        } else {
+          emitPostProgress(75, 'Composing structured LinkedIn post from project highlights...');
+        }
+
+        if (!draft) {
+          draft = this.postGen.generateFromProject(selected, genOptions, this.aiAnalysis);
+        }
+
+        emitPostProgress(94, 'Validating post format, quality checks, and hashtags...');
+        this.draftManager.save(draft);
+        void this.context.globalState?.update('dev2linkedin.drafts', this.draftManager.exportSnapshot());
+        this.activeSection = 'post-studio';
+        emitPostProgress(100, 'LinkedIn post prepared! Opening Preview & Publish...');
+        this.postState();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.error('LinkedIn post preparation failed', err);
+        this.postMessage({ type: 'extension:error', message });
+        void vscode.window.showErrorMessage(`Dev2Share: Failed to generate post (${message}).`);
+      } finally {
+        this.activeGeneratePromise = null;
+        this.loadingProgress = 0;
+        this.postMessage({ type: 'extension:loading', isLoading: false });
+      }
+    };
+
+    this.activeGeneratePromise = run();
+    return this.activeGeneratePromise;
   }
 
   private buildState(): DashboardState {
@@ -860,6 +1034,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       cloudAiConsent: this.cloudAiConsent,
       aiProvider: this.aiProvider,
       aiModel: this.aiModel,
+      dynamicModels: this.dynamicModels,
       aiKeyConfigured: this.aiKeyConfigured,
       aiAnalysis: this.aiAnalysis,
       aiAnalysisError: this.aiAnalysisError,
@@ -1177,18 +1352,26 @@ export class DashboardPanelManager implements vscode.Disposable {
     const selectedImages = selectedMedia.filter((m) => m.kind === 'logo' || m.kind === 'image');
 
     try {
+      const approvalPayload = {
+        authorUrn: this.linkedinMemberUrn,
+        fullText: draft.fullText,
+        mediaPaths: selectedMedia.map((m) => m.filePath),
+      };
       const approval = this.approvalService.createRequest({
         userId: 'local-user',
         projectId: draft.projectId,
         actionType: 'linkedin-text-publish',
         destination: 'linkedin:main-feed',
-        payload: {
-          authorUrn: this.linkedinMemberUrn,
-          fullText: draft.fullText,
-          mediaPaths: selectedMedia.map((m) => m.filePath),
-        },
+        payload: approvalPayload,
       });
       this.approvalService.decide(approval.approvalId, 'local-user', 'approved');
+      this.actionAuthService.authorizeAndConsume({
+        approvalId: approval.approvalId,
+        userId: 'local-user',
+        actionType: 'linkedin-text-publish',
+        destination: 'linkedin:main-feed',
+        payload: approvalPayload,
+      });
 
       const uploadedUrns: string[] = [];
       if (selectedVideos.length > 0) {

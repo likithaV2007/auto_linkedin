@@ -206,6 +206,7 @@ export interface AIProviderCatalogEntry {
   name: string;
   badge: string;
   requiresApiKey: boolean;
+  supportsApiKey?: boolean;
   keyPortalUrl: string;
   keyPlaceholder: string;
   models: AIModelOption[];
@@ -220,9 +221,11 @@ export const AI_MODEL_CATALOG: AIProviderCatalogEntry[] = [
     keyPortalUrl: 'https://aistudio.google.com/app/apikey',
     keyPlaceholder: 'AIza...',
     models: [
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Free, Recommended)', isFree: true },
-      { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Free, Fast)', isFree: true },
-      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Free Tier)', isFree: true },
+      { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Free, Recommended)', isFree: true },
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Free Tier)', isFree: true },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Free, Fast)', isFree: true },
+      { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview (Free Tier)', isFree: true },
+      { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Legacy)', isFree: true },
     ],
   },
   {
@@ -265,12 +268,19 @@ export const AI_MODEL_CATALOG: AIProviderCatalogEntry[] = [
   },
   {
     id: 'ollama',
-    name: 'Ollama (Local / Private)',
-    badge: '100% Free · No Key',
+    name: 'Ollama (Cloud API / Local)',
+    badge: 'Cloud Key or Local Free',
     requiresApiKey: false,
-    keyPortalUrl: 'https://ollama.com/download',
-    keyPlaceholder: 'No API key required',
+    supportsApiKey: true,
+    keyPortalUrl: 'https://ollama.com/settings/keys',
+    keyPlaceholder: 'Ollama API key (or leave blank for local)',
     models: [
+      { id: 'deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash (Ollama Cloud)', isFree: true },
+      { id: 'glm-5.3-flash', label: 'GLM 5.3 Flash (Ollama Cloud)', isFree: true },
+      { id: 'minimax-m3.1-flash', label: 'MiniMax M3.1 Flash (Ollama Cloud)', isFree: true },
+      { id: 'kimi-k2.7-code', label: 'Kimi K2.7 Code (Ollama Cloud)', isFree: true },
+      { id: 'gemma4:31b', label: 'Gemma 4 31B (Cloud / Local)', isFree: true },
+      { id: 'gpt-oss:120b', label: 'GPT-OSS 120B (Ollama Cloud)', isFree: true },
       { id: 'llama3.2', label: 'Llama 3.2 (Local Free)', isFree: true },
       { id: 'qwen2.5-coder', label: 'Qwen 2.5 Coder (Local Free)', isFree: true },
       { id: 'mistral', label: 'Mistral (Local Free)', isFree: true },
@@ -346,6 +356,20 @@ export type PostStyle =
   | 'portfolio-showcase'
   | 'learning-achievement';
 
+export type PostRefinementMode =
+  | 'generate'
+  | 'regenerate-hook'
+  | 'regenerate-content'
+  | 'improve-tone'
+  | 'simplify-tech';
+
+export type TargetAudienceOption =
+  | 'Developers'
+  | 'Recruiters'
+  | 'Startup Founders'
+  | 'Technology Enthusiasts'
+  | 'Potential Customers';
+
 export interface PostGenerationOptions {
   style: PostStyle;
   tone: 'professional' | 'storytelling' | 'technical';
@@ -361,6 +385,25 @@ export interface PostGenerationOptions {
   teamCrew?: string;
   attachedMediaSummary?: string;
   targetAudience?: string;
+  mode?: PostRefinementMode;
+  currentDraftText?: string;
+}
+
+export interface HookAlternative {
+  type: 'Problem Focused' | 'Engineering Focused' | 'Product Focused';
+  text: string;
+}
+
+export interface PostQualityScore {
+  total: number;
+  hook: number;
+  projectAccuracy: number;
+  storytelling: number;
+  technicalCredibility: number;
+  readability: number;
+  audienceRelevance: number;
+  engagementPotential: number;
+  hashtagRelevance: number;
 }
 
 export interface PostVersion {
@@ -372,23 +415,39 @@ export interface PostVersion {
 }
 
 export interface StructuredLinkedInPost {
+  postType?: string;
+  targetAudience?: string;
+  hookAlternatives?: HookAlternative[];
+  selectedHook?: string;
   hook: string;
   problem: string;
+  problemStatement?: string;
   projectIntroduction: string;
   keyFeatures: string[];
+  keyFeatureBenefits?: Array<{ feature: string; benefit: string }>;
+  engineeringChallenge?: string;
   technologyStack: string[];
   developmentJourney: string;
   projectStatus: string;
+  closingStatement?: string;
   callToAction: string;
   hashtags: string[];
   fullPost: string;
   wordCount: number;
+  qualityScore?: PostQualityScore;
   qualityChecks: {
     projectAccuracy: boolean;
     evidenceBased: boolean;
     readability: boolean;
     professionalTone: boolean;
     noFabricatedClaims: boolean;
+  };
+  validation?: {
+    projectEvidenceChecked: boolean;
+    noFabricatedClaims: boolean;
+    implementationStatusAccurate: boolean;
+    professionalTone: boolean;
+    readabilityVerified: boolean;
   };
 }
 
@@ -482,6 +541,7 @@ export interface DashboardState {
   cloudAiConsent: boolean;
   aiProvider: AIProviderId;
   aiModel: string;
+  dynamicModels?: Partial<Record<AIProviderId, AIModelOption[]>>;
   aiKeyConfigured: boolean;
   aiApiKey?: string;
   aiAnalysis: ProjectAnalysisResult | null;
@@ -521,7 +581,15 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:setAiConfig'; provider: AIProviderId; model: string }
   | { type: 'webview:saveAiKey'; provider: AIProviderId; apiKey: string }
   | { type: 'webview:openAiKeyPortal'; provider: AIProviderId }
-  | { type: 'webview:generatePost'; style: PostStyle; tone: 'professional' | 'storytelling' | 'technical' }
+  | {
+      type: 'webview:generatePost';
+      style: PostStyle;
+      tone: 'professional' | 'storytelling' | 'technical';
+      targetAudience?: string;
+      length?: 'short' | 'medium' | 'long';
+      mode?: PostRefinementMode;
+      currentDraftText?: string;
+    }
   | { type: 'webview:saveDraft'; draftId: string; fullText: string; hashtags: string[] }
   | { type: 'webview:requestPostApproval'; draftId: string }
   | { type: 'webview:approveAndPublish'; draftId: string }
@@ -534,6 +602,7 @@ export type WebviewToExtensionMessage =
 
 export type ExtensionToWebviewMessage =
   | { type: 'extension:state'; payload: DashboardState }
-  | { type: 'extension:loading'; isLoading: boolean; statusText?: string; progress?: number }
+  | { type: 'extension:loading'; isLoading: boolean; title?: string; statusText?: string; progress?: number }
   | { type: 'extension:success'; title: string; message: string }
+  | { type: 'extension:apiKeyRequired'; provider: AIProviderId; message: string }
   | { type: 'extension:error'; message: string };

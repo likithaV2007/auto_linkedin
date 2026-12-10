@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Check, ExternalLink, Eye, EyeOff, KeyRound, Sparkles } from 'lucide-react';
-import { AI_MODEL_CATALOG, type AIProviderId } from '@dev2linkedin/shared-types';
+import { AI_MODEL_CATALOG, type AIModelOption, type AIProviderId } from '@dev2linkedin/shared-types';
 
 interface AIModelSelectorProps {
   aiProvider: AIProviderId;
   aiModel: string;
+  dynamicModels?: Partial<Record<AIProviderId, AIModelOption[]>>;
   aiKeyConfigured: boolean;
   aiApiKey?: string;
   cloudAiConsent: boolean;
@@ -17,6 +18,7 @@ interface AIModelSelectorProps {
 export function AIModelSelector({
   aiProvider,
   aiModel,
+  dynamicModels,
   aiKeyConfigured,
   aiApiKey = '',
   cloudAiConsent,
@@ -34,7 +36,8 @@ export function AIModelSelector({
 
   const activeProvider =
     AI_MODEL_CATALOG.find((p) => p.id === aiProvider) ?? AI_MODEL_CATALOG[0];
-  const models = activeProvider.models;
+  const liveList = dynamicModels?.[activeProvider.id];
+  const models = liveList && liveList.length > 0 ? liveList : activeProvider.models;
   const activeModelId = models.some((m) => m.id === aiModel) ? aiModel : models[0].id;
 
   return (
@@ -51,11 +54,13 @@ export function AIModelSelector({
               : 'bg-white/5 border-border text-muted'
           }`}
         >
-          {activeProvider.requiresApiKey
+          {activeProvider.id === 'ollama'
             ? aiKeyConfigured
+              ? 'Ollama Cloud Key Saved'
+              : 'Cloud Key Optional · Local Free'
+            : aiKeyConfigured
               ? 'API Key Saved'
-              : 'Local Fallback (No Key)'
-            : 'Local Ollama (No Key)'}
+              : 'API Key Not Set'}
         </span>
       </div>
 
@@ -67,8 +72,10 @@ export function AIModelSelector({
             value={activeProvider.id}
             onChange={(e) => {
               const nextProvider = e.target.value as AIProviderId;
+              const liveNext = dynamicModels?.[nextProvider];
               const entry = AI_MODEL_CATALOG.find((p) => p.id === nextProvider);
-              onChangeAiConfig(nextProvider, entry?.models[0]?.id ?? '');
+              const nextModel = (liveNext && liveNext.length > 0 ? liveNext[0]?.id : entry?.models[0]?.id) ?? '';
+              onChangeAiConfig(nextProvider, nextModel);
             }}
             className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-xs text-fg"
           >
@@ -97,12 +104,12 @@ export function AIModelSelector({
         </label>
       </div>
 
-      {activeProvider.requiresApiKey && (
+      {(activeProvider.requiresApiKey || activeProvider.supportsApiKey) && (
         <div className="space-y-2 pt-1">
           <div className="flex items-center justify-between">
             <span className="text-[11px] text-muted flex items-center gap-1.5">
               <KeyRound className="h-3.5 w-3.5" />
-              {activeProvider.name} API Key
+              {activeProvider.id === 'ollama' ? 'Ollama Cloud API Key' : `${activeProvider.name} API Key`}
             </span>
             <button
               type="button"
@@ -140,13 +147,32 @@ export function AIModelSelector({
               disabled={!apiKeyInput.trim()}
               onClick={() => {
                 onSaveAiKey(activeProvider.id, apiKeyInput.trim());
+                setApiKeyInput('');
               }}
               className="inline-flex items-center gap-1 rounded-lg bg-purple hover:bg-purple/90 disabled:opacity-40 px-3 py-1.5 text-xs font-medium text-white"
             >
               <Check className="h-3.5 w-3.5" />
               Save Key
             </button>
+            {activeProvider.id === 'ollama' && aiKeyConfigured && (
+              <button
+                type="button"
+                onClick={() => {
+                  setApiKeyInput('');
+                  onSaveAiKey('ollama', '');
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface hover:bg-white/5 px-2.5 py-1.5 text-xs font-medium text-muted hover:text-fg"
+              >
+                Clear
+              </button>
+            )}
           </div>
+
+          {activeProvider.id === 'ollama' && (
+            <p className="text-[11px] text-muted">
+              Save an Ollama Cloud API key from ollama.com, or leave blank to use a local Ollama server at http://localhost:11434.
+            </p>
+          )}
 
           <label className="inline-flex items-center gap-2 text-[11px] text-muted cursor-pointer pt-1">
             <input
@@ -154,7 +180,11 @@ export function AIModelSelector({
               checked={cloudAiConsent}
               onChange={(e) => onToggleCloudConsent(e.target.checked)}
             />
-            <span>Allow sanitized cloud AI analysis with {activeProvider.name}</span>
+            <span>
+              {activeProvider.id === 'ollama'
+                ? 'Allow sanitized cloud AI analysis with Ollama Cloud (when an API key is saved)'
+                : `Allow sanitized cloud AI analysis with ${activeProvider.name}`}
+            </span>
           </label>
         </div>
       )}

@@ -115,6 +115,36 @@ export function validateAnalysisQuality(
   return { ok: issues.length === 0, issues };
 }
 
+export function extractJsonFromLlmText(rawText: string): unknown {
+  const withoutThink = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+
+  // 1. Direct parse
+  try {
+    return JSON.parse(withoutThink);
+  } catch {
+    // try fenced or embedded JSON below
+  }
+
+  // 2. Any fenced ```json ... ``` or ``` ... ``` block inside prose
+  const fencedMatch = withoutThink.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fencedMatch?.[1]) {
+    try {
+      return JSON.parse(fencedMatch[1].trim());
+    } catch {
+      // fall through
+    }
+  }
+
+  // 3. First '{' to last '}' substring
+  const firstBrace = withoutThink.indexOf('{');
+  const lastBrace = withoutThink.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return JSON.parse(withoutThink.slice(firstBrace, lastBrace + 1));
+  }
+
+  throw new Error('No JSON object found in model output.');
+}
+
 export class StructuredOutputValidator {
   public validate(
     rawText: string,
@@ -123,14 +153,13 @@ export class StructuredOutputValidator {
   ): ProjectAnalysisResult {
     let parsedJson: unknown;
     try {
-      const cleaned = rawText
-        .replace(/^```json\s*/i, '')
-        .replace(/^```\s*/i, '')
-        .replace(/\s*```$/i, '')
-        .trim();
-      parsedJson = JSON.parse(cleaned);
+      parsedJson = extractJsonFromLlmText(rawText);
     } catch {
-      throw new AIProviderError('invalid_output', 'AI response was not valid JSON.');
+      const preview = rawText.trim().slice(0, 140).replace(/\s+/g, ' ');
+      throw new AIProviderError(
+        'invalid_output',
+        preview ? `AI response was not valid JSON (received: "${preview}...").` : 'AI response was empty (no JSON returned).',
+      );
     }
 
     const result = AnalysisOutputSchema.safeParse(parsedJson);

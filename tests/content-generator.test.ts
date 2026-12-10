@@ -3,12 +3,15 @@ import {
   countCharacters,
   DraftManager,
   estimateComplexityRange,
+  evaluatePostQualityScore,
   HashtagGenerator,
   inferTargetAudience,
   LINKEDIN_MAX_CHARS,
   MAX_HASHTAGS,
   PostGenerationService,
   PostValidator,
+  resolveTargetWordRange,
+  StructuredLinkedInPostSchema,
   validateStructuredPostQuality,
 } from '@dev2linkedin/content-generator';
 import type { PostStyle, ProjectManifest } from '@dev2linkedin/shared-types';
@@ -215,5 +218,230 @@ describe('LinkedIn Content Generator (Milestone 06)', () => {
     expect(result.structuredPost?.wordCount).toBeGreaterThanOrEqual(100);
     expect(inferTargetAudience(sampleProject)).toContain('frontend');
     expect(estimateComplexityRange(sampleProject).minWords).toBe(100);
+  });
+
+  it('generates distinct project-specific posts with 3 hooks, Zod validation, quality scoring, and refinement across 7 project types', async () => {
+    const gen = new PostGenerationService();
+    const projects: Array<{
+      project: ProjectManifest;
+      expectedStackTag: string;
+    }> = [
+      {
+        project: {
+          ...sampleProject,
+          projectId: 'flutter-fit',
+          projectName: 'FitPulseMobile',
+          projectType: 'flutter',
+          languages: ['Dart'],
+          frameworks: ['Flutter'],
+          description: 'Offline-first workout tracker built with Flutter.',
+          readmeSummary: 'Tracks rep counts and recovery locally on Android and iOS.',
+        },
+        expectedStackTag: '#Flutter',
+      },
+      {
+        project: {
+          ...sampleProject,
+          projectId: 'react-tea',
+          projectName: 'LeafCartStore',
+          projectType: 'react',
+          languages: ['TypeScript'],
+          frameworks: ['React', 'Vite'],
+          description: 'Interactive tea storefront built with React.',
+          readmeSummary: 'Product discovery and basket management in React.',
+        },
+        expectedStackTag: '#React',
+      },
+      {
+        project: {
+          ...sampleProject,
+          projectId: 'next-billing',
+          projectName: 'MeterFlowNext',
+          projectType: 'nextjs',
+          languages: ['TypeScript'],
+          frameworks: ['Next.js', 'Tailwind'],
+          description: 'Usage billing portal powered by Next.js App Router.',
+          readmeSummary: 'Server-rendered invoice views and workspace settings.',
+        },
+        expectedStackTag: '#Nextjs',
+      },
+      {
+        project: {
+          ...sampleProject,
+          projectId: 'fastapi-med',
+          projectName: 'MedVaultAPI',
+          projectType: 'fastapi',
+          languages: ['Python'],
+          frameworks: ['FastAPI'],
+          description: 'Clinical record API using FastAPI and pydantic validation.',
+          readmeSummary: 'Strict schema validation for patient scheduling routes.',
+        },
+        expectedStackTag: '#FastAPI',
+      },
+      {
+        project: {
+          ...sampleProject,
+          projectId: 'node-relay',
+          projectName: 'HookRelayNode',
+          projectType: 'express',
+          languages: ['TypeScript'],
+          frameworks: ['Express'],
+          description: 'Webhook signature verifier and delivery queue in Express.',
+          readmeSummary: 'Verifies webhook payloads with HMAC SHA-256 before queuing.',
+        },
+        expectedStackTag: '#Express',
+      },
+      {
+        project: {
+          ...sampleProject,
+          projectId: 'fs-kanban',
+          projectName: 'SprintBoardFS',
+          projectType: 'fullstack',
+          languages: ['TypeScript'],
+          frameworks: ['React', 'Express'],
+          isMonorepo: true,
+          description: 'Full-stack sprint planning monorepo with React and Express.',
+          readmeSummary: 'Shared validation between React UI and Node API routes.',
+        },
+        expectedStackTag: '#React',
+      },
+      {
+        project: {
+          ...sampleProject,
+          projectId: 'ai-review',
+          projectName: 'CodeLensAI',
+          projectType: 'vscode-extension',
+          languages: ['TypeScript'],
+          frameworks: ['VS Code API', 'Zod'],
+          description: 'IDE extension that validates AI code reviews with Zod schemas.',
+          readmeSummary: 'Redacts credentials locally before calling AI providers.',
+        },
+        expectedStackTag: '#TypeScript',
+      },
+    ];
+
+    const seenHooks = new Set<string>();
+    for (const { project, expectedStackTag } of projects) {
+      const draft = gen.generateFromProject(project, {
+        style: 'technical-showcase',
+        tone: 'technical',
+        length: 'medium',
+        language: 'en',
+        includeHashtags: true,
+        includeEmojis: true,
+        technicalDetail: 'high',
+        targetAudience: 'Developers',
+      });
+
+      expect(draft.fullText).toContain(project.projectName);
+      expect(draft.hashtags).toContain(expectedStackTag);
+      expect(countCharacters(draft.fullText).withinLimit).toBe(true);
+      expect(draft.structuredPost?.hookAlternatives).toHaveLength(3);
+      const hookTexts = new Set(draft.structuredPost?.hookAlternatives?.map((h) => h.text));
+      expect(hookTexts.size).toBe(3);
+      seenHooks.add(draft.hook);
+
+      expect((draft.structuredPost?.qualityScore?.total ?? 0) >= 80).toBe(true);
+      const schemaCheck = StructuredLinkedInPostSchema.safeParse(draft.structuredPost);
+      expect(schemaCheck.success).toBe(true);
+
+      const regenHook = gen.generateFromProject(project, {
+        style: 'technical-showcase',
+        tone: 'technical',
+        length: 'medium',
+        language: 'en',
+        includeHashtags: true,
+        includeEmojis: true,
+        technicalDetail: 'high',
+        mode: 'regenerate-hook',
+        currentDraftText: draft.fullText,
+      });
+      expect(regenHook.hook).not.toBe(draft.hook);
+    }
+
+    expect(seenHooks.size).toBe(projects.length);
+
+    expect(resolveTargetWordRange(sampleProject, { length: 'short' })).toMatchObject({
+      minWords: 100,
+      maxWords: 150,
+    });
+    expect(resolveTargetWordRange(sampleProject, { length: 'long' })).toMatchObject({
+      minWords: 250,
+      maxWords: 300,
+    });
+
+    const richAiPayload = {
+      postType: 'Project Launch',
+      targetAudience: 'Startup Founders',
+      hookAlternatives: [
+        { type: 'Problem Focused', text: 'Developers build great tools yet delay sharing real progress with teams.' },
+        { type: 'Engineering Focused', text: 'Separating draft approval from publishing required strict SHA-256 verification.' },
+        { type: 'Product Focused', text: 'Meet CodeLensAI — turning verified IDE milestones into clear engineering updates.' },
+      ],
+      selectedHook: 'Separating draft approval from publishing required strict SHA-256 verification.',
+      problemStatement: 'Engineering achievements often stay buried in commit history instead of readable updates.',
+      projectIntroduction: 'CodeLensAI analyses local workspaces safely and prepares authentic LinkedIn posts.',
+      keyFeatures: [
+        { feature: 'Local Secret Redaction', benefit: 'Prevents tokens or API keys from leaving your workspace.' },
+        { feature: 'Structured Zod Validation', benefit: 'Ensures AI outputs contain verified facts rather than guesswork.' },
+        { feature: 'Explicit Approval Hash', benefit: 'Blocks unexpected edits right before external publishing.' },
+      ],
+      engineeringChallenge: 'Using SHA-256 payload hashes guarantees approved post text matches what gets published.',
+      technologyStack: ['TypeScript for IDE orchestration', 'React for preview UI', 'Zod for runtime validation'],
+      projectStatus: 'Core workspace scanning, AI drafting, and local approval checks are implemented.',
+      closingStatement: 'The goal is simple: help builders document real software progress reliably.',
+      callToAction: 'How does your team document architecture decisions and milestones today?',
+      hashtags: ['#TypeScript', '#DeveloperTools', '#SoftwareEngineering', '#BuildInPublic'],
+      fullPost: [
+        'Separating draft approval from publishing required strict SHA-256 verification.',
+        '',
+        'Engineering achievements often stay buried in commit history instead of readable updates.',
+        '',
+        'CodeLensAI analyses local workspaces safely in your editor so builders can turn real code changes into clear LinkedIn posts.',
+        '',
+        '• Local Secret Redaction — Prevents tokens or API keys from leaving your workspace.',
+        '• Structured Zod Validation — Ensures AI outputs contain verified facts rather than guesswork.',
+        '• Explicit Approval Hash — Blocks unexpected edits right before external publishing.',
+        '',
+        'Engineering Challenge: Using SHA-256 payload hashes guarantees the exact approved text matches what gets published.',
+        '',
+        'Under the hood: TypeScript for IDE orchestration, React for the preview UI, and Zod for schema checks.',
+        '',
+        'Core workspace scanning, AI drafting, and local approval checks are implemented and tested locally.',
+        '',
+        'How does your team document architecture decisions and milestones today?',
+        '',
+        '#TypeScript #DeveloperTools #SoftwareEngineering #BuildInPublic',
+      ].join('\n'),
+      wordCount: 152,
+      validation: {
+        projectEvidenceChecked: true,
+        noFabricatedClaims: true,
+        implementationStatusAccurate: true,
+        professionalTone: true,
+        readabilityVerified: true,
+      },
+    };
+
+    const aiCompleter = {
+      id: 'mock-structured-ai',
+      complete: vi.fn(async () => ({ content: JSON.stringify(richAiPayload) })),
+    };
+
+    const aiDraft = await gen.generateWithAiProvider(aiCompleter, projects[6].project, {
+      style: 'new-project-launch',
+      tone: 'professional',
+      length: 'medium',
+      language: 'en',
+      includeHashtags: true,
+      includeEmojis: false,
+      technicalDetail: 'high',
+      targetAudience: 'Startup Founders',
+    });
+
+    expect(aiDraft.structuredPost?.hookAlternatives).toHaveLength(3);
+    expect(aiDraft.structuredPost?.keyFeatureBenefits).toHaveLength(3);
+    expect(aiDraft.structuredPost?.qualityScore?.total).toBeGreaterThanOrEqual(80);
+    expect(evaluatePostQualityScore(aiDraft.structuredPost!, projects[6].project).total).toBeGreaterThanOrEqual(80);
   });
 });

@@ -8,6 +8,7 @@ import {
   Folder,
   Image as ImageIcon,
   Layers,
+  Loader2,
   Maximize2,
   Sparkles,
   Trash2,
@@ -34,6 +35,7 @@ interface ProjectAnalysisPageProps {
   developedBy: string;
   teamCrew: string;
   brainstorm: string;
+  isGeneratingPost?: boolean;
   onChangeProjectName: (value: string) => void;
   onChangeDevelopedBy: (value: string) => void;
   onChangeTeamCrew: (value: string) => void;
@@ -60,6 +62,7 @@ export function ProjectAnalysisPage({
   developedBy,
   teamCrew,
   brainstorm,
+  isGeneratingPost = false,
   onChangeProjectName,
   onChangeDevelopedBy,
   onChangeTeamCrew,
@@ -372,15 +375,24 @@ export function ProjectAnalysisPage({
           <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-border/60">
             <button
               type="button"
-              disabled={!selectedProject}
+              disabled={!selectedProject || isGeneratingPost}
               onClick={() => {
                 onSaveDetails();
                 onGeneratePost();
               }}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple to-indigo-600 hover:from-accentHover hover:to-indigo-500 disabled:opacity-50 text-white text-xs font-semibold shadow-md shadow-purple/25 transition-all"
             >
-              <Sparkles className="h-4 w-4" />
-              Generate LinkedIn Post
+              {isGeneratingPost ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Preparing LinkedIn Post...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  Generate LinkedIn Post
+                </>
+              )}
             </button>
           </div>
         </section>

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   AIProviderError,
   createAIProvider,
+  fetchAvailableGeminiModels,
+  fetchAvailableOllamaModels,
   GeminiProvider,
   OpenAIProvider,
   ProjectAnalysisService,
@@ -9,7 +11,7 @@ import {
   TokenUsageTracker,
   verifyProviderApiKey,
 } from '@dev2linkedin/ai-analysis';
-import type { SanitizedProjectManifest } from '@dev2linkedin/shared-types';
+import { AI_MODEL_CATALOG, type SanitizedProjectManifest } from '@dev2linkedin/shared-types';
 
 const validPayload = {
   projectName: 'dev2linkedin',
@@ -151,5 +153,156 @@ describe('AI Project Analysis Engine (Milestone 05)', () => {
       }) as typeof fetch,
     );
     expect(badOllama.valid).toBe(false);
+  });
+
+  it('discovers live Gemini generateContent models and includes helpful 404 details', async () => {
+    const modelsFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          models: [
+            {
+              name: 'models/gemini-3.6-flash',
+              displayName: 'Gemini 3.6 Flash',
+              supportedGenerationMethods: ['generateContent'],
+            },
+            {
+              name: 'models/embedding-001',
+              displayName: 'Embedding',
+              supportedGenerationMethods: ['embedContent'],
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const live = await fetchAvailableGeminiModels('AIza-test', modelsFetch as typeof fetch);
+    expect(live).toHaveLength(1);
+    expect(live[0].id).toBe('gemini-3.6-flash');
+
+    const service = new ProjectAnalysisService();
+    const notFoundProvider = new GeminiProvider(
+      'AIza-test',
+      'models/gemini-old',
+      (async () =>
+        new Response(
+          JSON.stringify({ error: { message: 'models/gemini-old is not found for API version v1beta' } }),
+          { status: 404 },
+        )) as typeof fetch,
+    );
+    await expect(service.analyse(notFoundProvider, baseManifest)).rejects.toMatchObject({
+      message: expect.stringContaining('Gemini HTTP 404'),
+    });
+  });
+
+  it('extracts JSON from Gemini thought parts and prose/fenced LLM responses with retry', async () => {
+    const mockGeminiThoughtFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { thought: true, text: 'Let me analyze the architecture first...' },
+                  { text: `Here is the analysis:\n\`\`\`json\n${JSON.stringify(validPayload)}\n\`\`\`` },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const tracker = new TokenUsageTracker();
+    const service = new ProjectAnalysisService(tracker);
+    const gem = new GeminiProvider('AIza-test', 'gemini-3.6-flash', mockGeminiThoughtFetch as typeof fetch);
+    const res = await service.analyse(gem, baseManifest);
+    expect(res.projectName).toBe('dev2linkedin');
+
+    const retryFetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: 'Sorry, let me explain...' } }] }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            choices: [
+              { message: { content: `<think>ok</think>\nSummary:\n${JSON.stringify(validPayload)}\nThanks!` } },
+            ],
+          }),
+          { status: 200 },
+        ),
+      );
+    const openAiRetry = new OpenAIProvider('sk-test', 'gpt-4o-mini', retryFetch as typeof fetch);
+    const retriedRes = await service.analyse(openAiRetry, baseManifest);
+    expect(retriedRes.projectName).toBe('dev2linkedin');
+    expect(retryFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('supports Ollama Cloud API key authentication, verification, and model discovery alongside local Ollama', async () => {
+    const ollamaCatalog = AI_MODEL_CATALOG.find((p) => p.id === 'ollama');
+    expect(ollamaCatalog?.supportsApiKey).toBe(true);
+    expect(ollamaCatalog?.keyPortalUrl).toBe('https://ollama.com/settings/keys');
+    expect(ollamaCatalog?.models.some((m) => m.id === 'deepseek-v4.1-flash')).toBe(true);
+
+    const cloudFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      expect(url).toBe('https://ollama.com/v1/chat/completions');
+      const headers = init?.headers as Record<string, string> | undefined;
+      expect(headers?.Authorization).toBe('Bearer ollama-cloud-test-key');
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(validPayload) } }],
+          usage: { prompt_tokens: 15, completion_tokens: 25, total_tokens: 40 },
+        }),
+        { status: 200 },
+      );
+    });
+
+    const service = new ProjectAnalysisService();
+    const ollamaCloud = createAIProvider(
+      'ollama',
+      'ollama-cloud-test-key',
+      'deepseek-v4.1-flash',
+      cloudFetch as typeof fetch,
+    );
+    const analysis = await service.analyse(ollamaCloud, baseManifest);
+    expect(analysis.provider).toBe('ollama');
+    expect(cloudFetch).toHaveBeenCalledTimes(1);
+
+    const verifyOk = await verifyProviderApiKey(
+      'ollama',
+      'ollama-cloud-test-key',
+      cloudFetch as typeof fetch,
+    );
+    expect(verifyOk).toEqual({ valid: true });
+
+    const verifyBad = await verifyProviderApiKey(
+      'ollama',
+      'bad-ollama-key',
+      (async () => new Response('Unauthorized', { status: 401 })) as typeof fetch,
+    );
+    expect(verifyBad.valid).toBe(false);
+    expect(verifyBad.reason).toContain('401');
+
+    const modelsFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          data: [{ id: 'gpt-oss:120b' }, { id: 'deepseek-v4.1-flash' }],
+          models: [
+            { slug: 'deepseek-v4.1-flash', display_name: 'deepseek-v4.1-flash', visibility: 'list', supported_in_api: true },
+            { slug: 'hidden-model', display_name: 'hidden-model', visibility: 'hide', supported_in_api: false },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const models = await fetchAvailableOllamaModels('ollama-cloud-test-key', modelsFetch as typeof fetch);
+    expect(models.some((m) => m.id === 'deepseek-v4.1-flash')).toBe(true);
+    expect(models.some((m) => m.id === 'hidden-model')).toBe(false);
+    expect(models[0].id).toBe('deepseek-v4.1-flash');
   });
 });

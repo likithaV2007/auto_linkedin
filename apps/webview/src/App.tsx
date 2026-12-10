@@ -1,10 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AI_MODEL_CATALOG,
   NAV_SECTIONS,
+  type AIProviderId,
   type DashboardState,
   type ExtensionToWebviewMessage,
   type NavSectionId,
+  type PostRefinementMode,
   type PostStyle,
+  type TargetAudienceOption,
 } from '@dev2linkedin/shared-types';
 import { getVsCodeApi } from './vscode';
 import { Sidebar } from './components/layout/Sidebar';
@@ -19,19 +23,27 @@ const vscode = getVsCodeApi();
 export function App(): React.ReactElement {
   const [state, setState] = useState<DashboardState | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadingTitle, setLoadingTitle] = useState<string>('Analysing Project');
   const [loadingText, setLoadingText] = useState<string>('Loading Dev2Share...');
   const [loadingProgress, setLoadingProgress] = useState<number>(0);
+  const [loadingElapsedSec, setLoadingElapsedSec] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
   const [postStyle, setPostStyle] = useState<PostStyle>('professional-announcement');
+  const [targetAudience, setTargetAudience] = useState<TargetAudienceOption>('Developers');
+  const [postLength, setPostLength] = useState<'short' | 'medium' | 'long'>('medium');
   const [draftText, setDraftText] = useState<string>('');
   const [projectName, setProjectName] = useState<string>('');
   const [developedBy, setDevelopedBy] = useState<string>('');
   const [teamCrew, setTeamCrew] = useState<string>('');
   const [brainstorm, setBrainstorm] = useState<string>('');
+  const [isGeneratingPost, setIsGeneratingPost] = useState<boolean>(false);
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
   const [isConnectingLinkedIn, setIsConnectingLinkedIn] = useState<boolean>(false);
   const [connectSeconds, setConnectSeconds] = useState<number>(0);
   const [successPopup, setSuccessPopup] = useState<{ title: string; message: string } | null>(null);
+  const [errorPopup, setErrorPopup] = useState<string | null>(null);
+  const [apiKeyPopup, setApiKeyPopup] = useState<{ provider: AIProviderId; message: string } | null>(null);
+  const [popupKeyInput, setPopupKeyInput] = useState<string>('');
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent<ExtensionToWebviewMessage>) => {
@@ -48,32 +60,52 @@ export function App(): React.ReactElement {
           setDevelopedBy(proj.developedBy ?? '');
           setTeamCrew(proj.teamCrew ?? '');
           setBrainstorm(proj.brainstorm ?? proj.readmeSummary ?? proj.description ?? '');
+        } else {
+          setProjectName('');
+          setDevelopedBy('');
+          setTeamCrew('');
+          setBrainstorm('');
         }
         if (msg.payload.postDrafts.length > 0) {
           setDraftText(msg.payload.postDrafts[0].fullText);
         }
         setIsLoading(false);
+        setIsGeneratingPost(false);
         setIsPublishing(false);
         if (msg.payload.linkedinConnected) {
           setIsConnectingLinkedIn(false);
         }
-        setError(null);
+        setError(msg.payload.aiAnalysisError ?? null);
       } else if (msg.type === 'extension:loading') {
         setIsLoading(msg.isLoading);
+        if (msg.title) {
+          setLoadingTitle(msg.title);
+        }
         if (msg.statusText) {
           setLoadingText(msg.statusText);
         }
         if (typeof msg.progress === 'number') {
           setLoadingProgress(msg.progress);
         }
+        if (!msg.isLoading) {
+          setIsGeneratingPost(false);
+        }
       } else if (msg.type === 'extension:success') {
         setIsLoading(false);
+        setIsGeneratingPost(false);
         setIsPublishing(false);
         setIsConnectingLinkedIn(false);
         setSuccessPopup({ title: msg.title, message: msg.message });
+      } else if (msg.type === 'extension:apiKeyRequired') {
+        setIsLoading(false);
+        setIsGeneratingPost(false);
+        setIsPublishing(false);
+        setApiKeyPopup({ provider: msg.provider, message: msg.message });
       } else if (msg.type === 'extension:error') {
         setError(msg.message);
+        setErrorPopup(msg.message);
         setIsLoading(false);
+        setIsGeneratingPost(false);
         setIsPublishing(false);
         setIsConnectingLinkedIn(false);
       }
@@ -86,6 +118,17 @@ export function App(): React.ReactElement {
       window.removeEventListener('message', handleMessage);
     };
   }, []);
+
+  useEffect(() => {
+    if (!isLoading) {
+      setLoadingElapsedSec(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setLoadingElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isLoading]);
 
   useEffect(() => {
     if (!isConnectingLinkedIn) {
@@ -140,11 +183,30 @@ export function App(): React.ReactElement {
     });
   };
 
-  const generatePost = () => {
+  const generatePost = (mode: PostRefinementMode = 'generate') => {
+    if (isGeneratingPost || isLoading) return;
+    setError(null);
+    setIsGeneratingPost(true);
+    setLoadingTitle('Preparing LinkedIn Post');
+    const modeLabel =
+      mode === 'regenerate-hook'
+        ? 'Generating fresh opening hooks...'
+        : mode === 'improve-tone'
+          ? 'Polishing professional tone and transitions...'
+          : mode === 'simplify-tech'
+            ? 'Simplifying technical details into plain English...'
+            : 'Preparing your LinkedIn post from project highlights...';
+    setLoadingText(modeLabel);
+    setLoadingProgress(12);
+    setIsLoading(true);
     vscode.postMessage({
       type: 'webview:generatePost',
       style: postStyle,
-      tone: 'professional',
+      tone: postStyle === 'technical-showcase' ? 'technical' : 'professional',
+      targetAudience,
+      length: postLength,
+      mode,
+      currentDraftText: draftText,
     });
   };
 
@@ -160,10 +222,15 @@ export function App(): React.ReactElement {
             <div className="h-9 w-9 mx-auto rounded-full border-[3px] border-purple border-t-transparent animate-spin" />
             <div className="space-y-1">
               <div className="flex items-center justify-center gap-2">
-                <p className="text-sm font-semibold text-fg">Analysing Project</p>
+                <p className="text-sm font-semibold text-fg">{loadingTitle}</p>
                 <span className="rounded-full bg-purple/20 border border-purple/40 px-2 py-0.5 text-xs font-bold text-purpleSoft tabular-nums">
                   {loadingProgress}%
                 </span>
+                {loadingElapsedSec > 0 && (
+                  <span className="text-[11px] text-muted tabular-nums">
+                    ({loadingElapsedSec}s)
+                  </span>
+                )}
               </div>
               <p className="text-xs text-muted">{loadingText}</p>
             </div>
@@ -193,7 +260,20 @@ export function App(): React.ReactElement {
           linkedinConnected={state.linkedinConnected}
           linkedinMemberName={state.linkedinMemberName}
           linkedinAvatarUrl={state.linkedinAvatarUrl}
-          onAnalyseProject={() => vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' })}
+          onAnalyseProject={() => {
+            const entry = AI_MODEL_CATALOG.find((p) => p.id === state.aiProvider);
+            if (!state.aiKeyConfigured && entry?.requiresApiKey !== false) {
+              setApiKeyPopup({
+                provider: state.aiProvider,
+                message: `Please provide an API key for your use (${entry?.name ?? state.aiProvider}) before analysing a project.`,
+              });
+              return;
+            }
+            setLoadingTitle('Analysing Project');
+            setLoadingText('Scanning project files, logo, and tech stack...');
+            setLoadingProgress(5);
+            vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' });
+          }}
           onOpenAccount={() => navigate('linkedin-settings')}
         />
 
@@ -211,6 +291,7 @@ export function App(): React.ReactElement {
             <AIModelSelector
               aiProvider={state.aiProvider}
               aiModel={state.aiModel}
+              dynamicModels={state.dynamicModels}
               aiKeyConfigured={state.aiKeyConfigured}
               aiApiKey={state.aiApiKey}
               cloudAiConsent={state.cloudAiConsent}
@@ -239,20 +320,34 @@ export function App(): React.ReactElement {
             developedBy={developedBy}
             teamCrew={teamCrew}
             brainstorm={brainstorm}
+            isGeneratingPost={isGeneratingPost}
             onChangeProjectName={setProjectName}
             onChangeDevelopedBy={setDevelopedBy}
             onChangeTeamCrew={setTeamCrew}
             onChangeBrainstorm={setBrainstorm}
             onSelectProject={(projectId) => vscode.postMessage({ type: 'webview:selectProject', projectId })}
             onSaveDetails={saveProjectDetails}
-            onGeneratePost={generatePost}
+            onGeneratePost={() => generatePost('generate')}
             onPickMedia={(kind) => vscode.postMessage({ type: 'webview:pickMedia', kind })}
             onToggleMedia={(mediaId) => vscode.postMessage({ type: 'webview:toggleMedia', mediaId })}
             onReorderMedia={(mediaId, direction) =>
               vscode.postMessage({ type: 'webview:reorderMedia', mediaId, direction })
             }
             onRemoveMedia={(mediaId) => vscode.postMessage({ type: 'webview:removeMedia', mediaId })}
-            onAnalyseProject={() => vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' })}
+            onAnalyseProject={() => {
+              const entry = AI_MODEL_CATALOG.find((p) => p.id === state.aiProvider);
+              if (!state.aiKeyConfigured && entry?.requiresApiKey !== false) {
+                setApiKeyPopup({
+                  provider: state.aiProvider,
+                  message: `Please provide an API key for your use (${entry?.name ?? state.aiProvider}) before analysing a project.`,
+                });
+                return;
+              }
+              setLoadingTitle('Analysing Project');
+              setLoadingText('Scanning project files, logo, and tech stack...');
+              setLoadingProgress(5);
+              vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' });
+            }}
           />
           </div>
         )}
@@ -262,6 +357,7 @@ export function App(): React.ReactElement {
             <AIModelSelector
               aiProvider={state.aiProvider}
               aiModel={state.aiModel}
+              dynamicModels={state.dynamicModels}
               aiKeyConfigured={state.aiKeyConfigured}
               aiApiKey={state.aiApiKey}
               cloudAiConsent={state.cloudAiConsent}
@@ -283,13 +379,18 @@ export function App(): React.ReactElement {
             activeDraft={activeDraft}
             draftText={draftText}
             postStyle={postStyle}
+            targetAudience={targetAudience}
+            postLength={postLength}
             media={state.projectMedia}
             linkedinConnected={state.linkedinConnected}
             linkedinMemberName={state.linkedinMemberName}
             linkedinAvatarUrl={state.linkedinAvatarUrl}
+            isGeneratingPost={isGeneratingPost}
             isPublishing={isPublishing}
             onChangeDraftText={setDraftText}
             onChangePostStyle={setPostStyle}
+            onChangeTargetAudience={setTargetAudience}
+            onChangePostLength={setPostLength}
             onGeneratePost={generatePost}
             onSaveDraft={() => {
               if (!activeDraft) return;
@@ -339,6 +440,108 @@ export function App(): React.ReactElement {
           />
         )}
       </main>
+
+      {apiKeyPopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dev2share-apikey-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-amber-400/40 bg-panel p-6 shadow-2xl space-y-4">
+            <div className="space-y-1.5">
+              <h3 id="dev2share-apikey-title" className="text-base font-semibold text-fg">
+                API Key Required
+              </h3>
+              <p className="text-xs text-amber-200 leading-relaxed">{apiKeyPopup.message}</p>
+            </div>
+            <div className="space-y-2">
+              <input
+                type="password"
+                value={popupKeyInput}
+                onChange={(e) => setPopupKeyInput(e.target.value)}
+                placeholder={
+                  AI_MODEL_CATALOG.find((p) => p.id === apiKeyPopup.provider)?.keyPlaceholder ??
+                  'Paste your API key...'
+                }
+                aria-label="Enter API key"
+                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-fg focus:border-purple focus:outline-none"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    vscode.postMessage({
+                      type: 'webview:openAiKeyPortal',
+                      provider: apiKeyPopup.provider,
+                    })
+                  }
+                  className="rounded-xl border border-purple/40 bg-purple/10 hover:bg-purple/20 px-3 py-2 text-xs font-medium text-purpleSoft"
+                >
+                  Get API Key
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApiKeyPopup(null);
+                      setPopupKeyInput('');
+                    }}
+                    className="rounded-xl border border-border bg-elevated px-3 py-2 text-xs font-medium text-muted hover:text-fg"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!popupKeyInput.trim()}
+                    onClick={() => {
+                      const key = popupKeyInput.trim();
+                      if (!key) return;
+                      vscode.postMessage({
+                        type: 'webview:saveAiKey',
+                        provider: apiKeyPopup.provider,
+                        apiKey: key,
+                      });
+                      setPopupKeyInput('');
+                      setApiKeyPopup(null);
+                    }}
+                    className="rounded-xl bg-purple hover:bg-accentHover disabled:opacity-40 px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Save Key
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {errorPopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="dev2share-error-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-danger/50 bg-panel p-6 shadow-2xl space-y-4">
+            <div className="space-y-1.5">
+              <h3 id="dev2share-error-title" className="text-base font-semibold text-red-300">
+                Analysis Failed
+              </h3>
+              <p className="text-xs text-red-200 leading-relaxed">{errorPopup}</p>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setErrorPopup(null)}
+                className="rounded-xl bg-danger hover:opacity-90 px-4 py-2 text-xs font-semibold text-white"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {successPopup && (
         <div

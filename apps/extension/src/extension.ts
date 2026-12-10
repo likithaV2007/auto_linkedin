@@ -78,10 +78,13 @@ export function activate(context: vscode.ExtensionContext): void {
       logger?.info('Project analysis requested', workspace);
       dashboardManager.open('project-analysis');
       const projects = await dashboardManager.refreshProjects({ autoCapture: true });
+      if (dashboardManager.wasAnalyseBlockedByMissingKey() || dashboardManager.wasLastAnalyseFailed()) {
+        return;
+      }
       void vscode.window.showInformationMessage(
         workspace.available
-          ? `Dev2LinkedIn: Analysed ${projects.length} project(s) in "${workspace.name}".`
-          : 'Dev2LinkedIn: No active workspace folder detected.',
+          ? `Dev2Share: Analysed ${projects.length} project(s) in "${workspace.name}".`
+          : 'Dev2Share: No active workspace folder detected.',
       );
     });
 

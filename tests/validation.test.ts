@@ -50,4 +50,35 @@ describe('Webview message validation', () => {
       false,
     );
   });
+
+  it('validates extended webview:generatePost audience, length, and refinement mode fields', () => {
+    const valid = validateWebviewMessage({
+      type: 'webview:generatePost',
+      style: 'technical-showcase',
+      tone: 'technical',
+      targetAudience: 'Recruiters',
+      length: 'long',
+      mode: 'improve-tone',
+      currentDraftText: 'Draft body',
+    });
+    expect(valid.ok).toBe(true);
+
+    expect(
+      validateWebviewMessage({
+        type: 'webview:generatePost',
+        style: 'technical-showcase',
+        tone: 'technical',
+        length: 'mega',
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateWebviewMessage({
+        type: 'webview:generatePost',
+        style: 'technical-showcase',
+        tone: 'technical',
+        mode: 'invalid-mode',
+      }).ok,
+    ).toBe(false);
+  });
 });

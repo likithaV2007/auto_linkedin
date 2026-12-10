@@ -19,9 +19,11 @@ import {
 import { LinkedInIcon } from '../components/icons/LinkedInIcon';
 import type {
   LinkedInPostDraft,
+  PostRefinementMode,
   PostStyle,
   ProjectManifest,
   ProjectMediaItem,
+  TargetAudienceOption,
 } from '@dev2linkedin/shared-types';
 
 interface PostPublishPageProps {
@@ -29,14 +31,19 @@ interface PostPublishPageProps {
   activeDraft: LinkedInPostDraft | null;
   draftText: string;
   postStyle: PostStyle;
+  targetAudience: TargetAudienceOption;
+  postLength: 'short' | 'medium' | 'long';
   media: ProjectMediaItem[];
   linkedinConnected: boolean;
   linkedinMemberName: string | null;
   linkedinAvatarUrl?: string | null;
+  isGeneratingPost?: boolean;
   isPublishing: boolean;
   onChangeDraftText: (value: string) => void;
   onChangePostStyle: (style: PostStyle) => void;
-  onGeneratePost: () => void;
+  onChangeTargetAudience: (audience: TargetAudienceOption) => void;
+  onChangePostLength: (length: 'short' | 'medium' | 'long') => void;
+  onGeneratePost: (mode?: PostRefinementMode) => void;
   onSaveDraft: () => void;
   onApproveAndPublish: () => void;
   onToggleMedia: (mediaId: string) => void;
@@ -50,13 +57,18 @@ export function PostPublishPage({
   activeDraft,
   draftText,
   postStyle,
+  targetAudience,
+  postLength,
   media,
   linkedinConnected,
   linkedinMemberName,
   linkedinAvatarUrl,
+  isGeneratingPost = false,
   isPublishing,
   onChangeDraftText,
   onChangePostStyle,
+  onChangeTargetAudience,
+  onChangePostLength,
   onGeneratePost,
   onSaveDraft,
   onApproveAndPublish,
@@ -68,6 +80,11 @@ export function PostPublishPage({
   const [copied, setCopied] = useState(false);
   const [isEditingPreview, setIsEditingPreview] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+
+  const wordCount = draftText.trim().split(/\s+/).filter(Boolean).length;
+  const structured = activeDraft?.structuredPost;
+  const qualityScore = structured?.qualityScore;
+  const hookAlternatives = structured?.hookAlternatives ?? [];
 
   const selectedMedia = media.filter((m) => m.selected);
   const selectedVideo = selectedMedia.find((m) => m.kind === 'video');
@@ -107,30 +124,93 @@ export function PostPublishPage({
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <select
-                aria-label="Select post tone"
+                aria-label="Select post type"
                 value={postStyle}
                 onChange={(e) => onChangePostStyle(e.target.value as PostStyle)}
                 className="rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-purple focus:outline-none"
               >
-                <option value="professional-announcement">Professional</option>
-                <option value="technical-showcase">Technical</option>
                 <option value="new-project-launch">Project Launch</option>
-                <option value="development-journey">Development Journey</option>
-                <option value="portfolio-showcase">Portfolio Showcase</option>
+                <option value="development-journey">Build in Public</option>
+                <option value="technical-showcase">Technical Showcase</option>
+                <option value="professional-announcement">Problem &amp; Solution</option>
+                <option value="portfolio-showcase">Development Milestone</option>
+                <option value="learning-achievement">Technical Learning</option>
+              </select>
+              <select
+                aria-label="Select target audience"
+                value={targetAudience}
+                onChange={(e) => onChangeTargetAudience(e.target.value as TargetAudienceOption)}
+                className="rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-purple focus:outline-none"
+              >
+                <option value="Developers">Audience: Developers</option>
+                <option value="Recruiters">Audience: Recruiters</option>
+                <option value="Startup Founders">Audience: Founders</option>
+                <option value="Technology Enthusiasts">Audience: Tech Enthusiasts</option>
+                <option value="Potential Customers">Audience: Customers</option>
+              </select>
+              <select
+                aria-label="Select post length"
+                value={postLength}
+                onChange={(e) => onChangePostLength(e.target.value as 'short' | 'medium' | 'long')}
+                className="rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs text-fg focus:border-purple focus:outline-none"
+              >
+                <option value="short">Short (100–150w)</option>
+                <option value="medium">Standard (150–250w)</option>
+                <option value="long">Detailed (250–300w)</option>
               </select>
               <button
                 type="button"
-                disabled={!selectedProject}
-                onClick={onGeneratePost}
+                disabled={!selectedProject || isGeneratingPost}
+                onClick={() => onGeneratePost(activeDraft ? 'regenerate-content' : 'generate')}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple hover:bg-accentHover disabled:opacity-50 text-white text-xs font-medium transition-colors"
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-                {activeDraft ? 'Regenerate' : 'Generate'}
+                <RefreshCw className={`h-3.5 w-3.5 ${isGeneratingPost ? 'animate-spin' : ''}`} />
+                {isGeneratingPost ? 'Preparing...' : activeDraft ? 'Regenerate Content' : 'Generate Post'}
               </button>
             </div>
           </div>
+
+          {activeDraft && (
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={!selectedProject || isGeneratingPost}
+                onClick={() => onGeneratePost('regenerate-hook')}
+                className="rounded-lg border border-border bg-elevated hover:bg-white/5 disabled:opacity-50 px-2.5 py-1 text-[11px] font-medium text-fg transition-colors"
+              >
+                Regenerate Hook
+              </button>
+              <button
+                type="button"
+                disabled={!selectedProject || isGeneratingPost}
+                onClick={() => onGeneratePost('improve-tone')}
+                className="rounded-lg border border-border bg-elevated hover:bg-white/5 disabled:opacity-50 px-2.5 py-1 text-[11px] font-medium text-fg transition-colors"
+              >
+                Improve Professional Tone
+              </button>
+              <button
+                type="button"
+                disabled={!selectedProject || isGeneratingPost}
+                onClick={() => onGeneratePost('simplify-tech')}
+                className="rounded-lg border border-border bg-elevated hover:bg-white/5 disabled:opacity-50 px-2.5 py-1 text-[11px] font-medium text-fg transition-colors"
+              >
+                Simplify Technical Explanation
+              </button>
+            </div>
+          )}
+
+          {isGeneratingPost && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2.5 rounded-xl border border-purple/40 bg-purple/10 px-3.5 py-2.5 text-xs text-purpleSoft"
+            >
+              <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+              <span>Preparing your LinkedIn post from your project analysis and selected media...</span>
+            </div>
+          )}
 
           {activeDraft ? (
             <div className="space-y-4">
@@ -154,7 +234,9 @@ export function PostPublishPage({
                   className="w-full rounded-xl border border-border bg-surface p-3.5 text-xs text-fg leading-relaxed focus:border-purple focus:outline-none"
                 />
                 <div className="flex items-center justify-between text-[11px] text-muted">
-                  <span>{draftText.length} / 3,000 characters</span>
+                  <span>
+                    {wordCount} words • {draftText.length} / 3,000 characters
+                  </span>
                   <button
                     type="button"
                     onClick={onSaveDraft}
@@ -164,6 +246,75 @@ export function PostPublishPage({
                   </button>
                 </div>
               </div>
+
+              {qualityScore && (
+                <div className="rounded-xl border border-border bg-elevated/40 p-3 space-y-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-fg">Content Quality Score</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-semibold border ${
+                        qualityScore.total >= 80
+                          ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                          : 'bg-amber-500/15 border-amber-500/30 text-amber-200'
+                      }`}
+                    >
+                      {qualityScore.total} / 100
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px] text-muted">
+                    <span className="rounded-md bg-surface px-2 py-0.5 border border-border">
+                      Hook {qualityScore.hook}/15
+                    </span>
+                    <span className="rounded-md bg-surface px-2 py-0.5 border border-border">
+                      Accuracy {qualityScore.projectAccuracy}/20
+                    </span>
+                    <span className="rounded-md bg-surface px-2 py-0.5 border border-border">
+                      Story {qualityScore.storytelling}/15
+                    </span>
+                    <span className="rounded-md bg-surface px-2 py-0.5 border border-border">
+                      Tech Depth {qualityScore.technicalCredibility}/15
+                    </span>
+                    <span className="rounded-md bg-surface px-2 py-0.5 border border-border">
+                      Readability {qualityScore.readability}/10
+                    </span>
+                    <span className="rounded-md bg-surface px-2 py-0.5 border border-border">
+                      Audience {qualityScore.audienceRelevance}/10
+                    </span>
+                    <span className="rounded-md bg-surface px-2 py-0.5 border border-border">
+                      CTA {qualityScore.engagementPotential}/10
+                    </span>
+                    <span className="rounded-md bg-surface px-2 py-0.5 border border-border">
+                      Hashtags {qualityScore.hashtagRelevance}/5
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {hookAlternatives.length > 1 && (
+                <div className="rounded-xl border border-border bg-elevated/40 p-3 space-y-2">
+                  <span className="block text-[11px] font-medium text-fg">
+                    Alternative Opening Hooks (click to apply)
+                  </span>
+                  <div className="space-y-1.5">
+                    {hookAlternatives.map((alt) => (
+                      <button
+                        key={alt.type}
+                        type="button"
+                        onClick={() => {
+                          const lines = draftText.split('\n');
+                          const blankIdx = lines.findIndex((l, i) => i > 0 && l.trim() === '');
+                          const bodyRest = blankIdx !== -1 ? lines.slice(blankIdx).join('\n') : '';
+                          onChangeDraftText(`${alt.text}${bodyRest}`.trim());
+                        }}
+                        className="w-full text-left rounded-lg border border-border bg-surface hover:border-purple/50 p-2 text-[11px] transition-colors"
+                      >
+                        <span className="font-semibold text-purpleSoft">{alt.type}: </span>
+                        <span className="text-muted">{alt.text}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {activeDraft.hashtags.length > 0 && (
                 <div className="space-y-1.5">

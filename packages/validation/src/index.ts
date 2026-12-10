@@ -3,6 +3,7 @@ import {
   NAV_SECTIONS,
   type AIProviderId,
   type NavSectionId,
+  type PostRefinementMode,
   type PostStyle,
   type WebviewToExtensionMessage,
 } from '@dev2linkedin/shared-types';
@@ -10,6 +11,14 @@ import {
 const VALID_NAV_SECTIONS = new Set<string>(NAV_SECTIONS.map((s) => s.id));
 const VALID_AI_PROVIDERS = new Set<string>(AI_MODEL_CATALOG.map((p) => p.id));
 const VALID_COMMANDS = new Set<string>(['analyseProject', 'generatePost', 'openSettings']);
+const VALID_POST_LENGTHS = new Set<string>(['short', 'medium', 'long']);
+const VALID_REFINEMENT_MODES = new Set<string>([
+  'generate',
+  'regenerate-hook',
+  'regenerate-content',
+  'improve-tone',
+  'simplify-tech',
+]);
 
 export interface ValidationResult<T> {
   ok: boolean;
@@ -144,12 +153,28 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
       if (typeof record.style !== 'string' || typeof record.tone !== 'string') {
         return { ok: false, error: 'Invalid style or tone for webview:generatePost.' };
       }
+      if (record.length !== undefined && (typeof record.length !== 'string' || !VALID_POST_LENGTHS.has(record.length))) {
+        return { ok: false, error: 'Invalid length for webview:generatePost.' };
+      }
+      if (record.mode !== undefined && (typeof record.mode !== 'string' || !VALID_REFINEMENT_MODES.has(record.mode))) {
+        return { ok: false, error: 'Invalid mode for webview:generatePost.' };
+      }
+      if (record.targetAudience !== undefined && typeof record.targetAudience !== 'string') {
+        return { ok: false, error: 'Invalid targetAudience for webview:generatePost.' };
+      }
+      if (record.currentDraftText !== undefined && typeof record.currentDraftText !== 'string') {
+        return { ok: false, error: 'Invalid currentDraftText for webview:generatePost.' };
+      }
       return {
         ok: true,
         value: {
           type: 'webview:generatePost',
           style: record.style as PostStyle,
           tone: record.tone as 'professional' | 'storytelling' | 'technical',
+          targetAudience: typeof record.targetAudience === 'string' ? record.targetAudience.trim() : undefined,
+          length: record.length as 'short' | 'medium' | 'long' | undefined,
+          mode: record.mode as PostRefinementMode | undefined,
+          currentDraftText: typeof record.currentDraftText === 'string' ? record.currentDraftText : undefined,
         },
       };
     }
