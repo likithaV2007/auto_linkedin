@@ -615,6 +615,23 @@ export class DashboardPanelManager implements vscode.Disposable {
       case 'webview:retakePost':
         this.retakePublishedPost(msg.historyId);
         break;
+      case 'webview:deleteHistoryItem':
+        if (this.publishingHistory.remove(msg.historyId)) {
+          void this.context.globalState?.update(
+            'dev2linkedin.publishingHistory',
+            this.publishingHistory.exportSnapshot(),
+          );
+        }
+        this.postState();
+        break;
+      case 'webview:clearHistory':
+        this.publishingHistory.clear();
+        void this.context.globalState?.update(
+          'dev2linkedin.publishingHistory',
+          this.publishingHistory.exportSnapshot(),
+        );
+        this.postState();
+        break;
       case 'webview:signInWithLinkedIn':
         void this.signInWithLinkedIn();
         break;

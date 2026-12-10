@@ -437,6 +437,10 @@ export function App(): React.ReactElement {
             onGoToPostStudio={() => navigate('post-studio')}
             onRevokePost={(historyId) => vscode.postMessage({ type: 'webview:revokePost', historyId })}
             onRetakePost={(historyId) => vscode.postMessage({ type: 'webview:retakePost', historyId })}
+            onDeleteHistoryItem={(historyId) =>
+              vscode.postMessage({ type: 'webview:deleteHistoryItem', historyId })
+            }
+            onClearHistory={() => vscode.postMessage({ type: 'webview:clearHistory' })}
           />
         )}
       </main>

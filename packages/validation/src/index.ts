@@ -286,6 +286,16 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
       return { ok: true, value: { type: 'webview:retakePost', historyId: record.historyId } };
     }
 
+    case 'webview:deleteHistoryItem': {
+      if (typeof record.historyId !== 'string' || record.historyId.trim().length === 0) {
+        return { ok: false, error: 'Invalid historyId for webview:deleteHistoryItem.' };
+      }
+      return { ok: true, value: { type: 'webview:deleteHistoryItem', historyId: record.historyId } };
+    }
+
+    case 'webview:clearHistory':
+      return { ok: true, value: { type: 'webview:clearHistory' } };
+
     case 'webview:signInWithLinkedIn':
       return { ok: true, value: { type: 'webview:signInWithLinkedIn' } };
 

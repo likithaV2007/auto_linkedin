@@ -595,6 +595,8 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:approveAndPublish'; draftId: string }
   | { type: 'webview:revokePost'; historyId: string }
   | { type: 'webview:retakePost'; historyId: string }
+  | { type: 'webview:deleteHistoryItem'; historyId: string }
+  | { type: 'webview:clearHistory' }
   | { type: 'webview:signInWithLinkedIn' }
   | { type: 'webview:disconnectLinkedIn' }
   | { type: 'webview:decideApproval'; approvalId: string; decision: 'approved' | 'rejected' }

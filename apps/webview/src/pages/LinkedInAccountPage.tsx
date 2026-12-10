@@ -27,6 +27,8 @@ interface LinkedInAccountPageProps {
   onGoToPostStudio: () => void;
   onRevokePost: (historyId: string) => void;
   onRetakePost: (historyId: string) => void;
+  onDeleteHistoryItem: (historyId: string) => void;
+  onClearHistory: () => void;
 }
 
 export function LinkedInAccountPage({
@@ -42,6 +44,8 @@ export function LinkedInAccountPage({
   onGoToPostStudio,
   onRevokePost,
   onRetakePost,
+  onDeleteHistoryItem,
+  onClearHistory,
 }: LinkedInAccountPageProps): React.ReactElement {
   return (
     <div className="space-y-6">
@@ -166,12 +170,24 @@ export function LinkedInAccountPage({
 
       {/* Publishing History */}
       <section className="rounded-xl border border-border bg-panel p-5 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Clock className="h-4 w-4 text-purpleSoft" />
             <h3 className="text-sm font-semibold text-fg">Publishing History</h3>
           </div>
-          <span className="text-[11px] text-muted">{publishingHistory.length} record(s)</span>
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] text-muted">{publishingHistory.length} record(s)</span>
+            {publishingHistory.length > 0 && (
+              <button
+                type="button"
+                onClick={onClearHistory}
+                className="inline-flex items-center gap-1 rounded-lg border border-danger/40 bg-danger/10 hover:bg-danger/20 px-2.5 py-1 text-[11px] text-danger font-medium"
+              >
+                <Trash2 className="h-3 w-3" />
+                Clear All
+              </button>
+            )}
+          </div>
         </div>
 
         {publishingHistory.length === 0 ? (
@@ -263,6 +279,15 @@ export function LinkedInAccountPage({
                           <ExternalLink className="h-3 w-3" />
                         </a>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => onDeleteHistoryItem(item.id)}
+                        aria-label="Delete history item"
+                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface hover:bg-danger/15 hover:border-danger/40 hover:text-danger px-2.5 py-1 text-[11px] text-muted font-medium transition-colors"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Delete
+                      </button>
                     </div>
                   </div>
 

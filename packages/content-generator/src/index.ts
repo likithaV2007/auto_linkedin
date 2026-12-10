@@ -555,8 +555,8 @@ function cleanText(raw: string): string {
 
 function getEmojiLimit(includeEmojis: boolean): string {
   return includeEmojis
-    ? 'Use at most 1-3 purposeful emojis total across the whole post (e.g. for hook or bullet lead-ins); never spam emojis.'
-    : 'Use ZERO emojis anywhere in the post.';
+    ? 'Use expressive, scannable emojis and icons throughout the post: start the hook with an emoji (e.g. 🚀), use section icons (📌, 💡, ✨, 🛠️, 🔗, 💬), and use ✅ or 🔹 for key feature bullets so the post feels vibrant and easy to scan. NEVER use parentheses () or square brackets [] in fullPost.'
+    : 'Use ZERO emojis anywhere in the post. NEVER use parentheses () or square brackets [] in fullPost.';
 }
 
 export class PostGenerationService {

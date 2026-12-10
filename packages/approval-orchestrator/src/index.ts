@@ -229,6 +229,17 @@ export class HistoryManager {
     return target;
   }
 
+  public remove(id: string): boolean {
+    const idx = this.items.findIndex((item) => item.id === id);
+    if (idx === -1) return false;
+    this.items.splice(idx, 1);
+    return true;
+  }
+
+  public clear(): void {
+    this.items.length = 0;
+  }
+
   public exportSnapshot(): { schemaVersion: number; items: PublishingHistoryRecord[] } {
     return {
       schemaVersion: 1,

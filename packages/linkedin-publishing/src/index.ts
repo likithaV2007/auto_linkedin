@@ -54,6 +54,24 @@ export class MemberAuthorResolver {
 }
 
 export class PostPayloadBuilder {
+  /**
+   * LinkedIn Posts API uses "Little Text" formatting in `commentary`, where
+   * unescaped `( ) [ ] { } < >` can cause LinkedIn to truncate the post mid-sentence.
+   * Converting parentheses/brackets to natural punctuation avoids truncation without
+   * introducing literal backslashes. URLs and `#hashtags` are preserved intact.
+   */
+  public sanitizeCommentary(text: string): string {
+    return text
+      .split(/(https?:\/\/[^\s]+)/g)
+      .map((part, idx) => {
+        if (idx % 2 === 1) return part;
+        return part
+          .replace(/\s*\(([^)]*)\)/g, (_, inner: string) => (inner.trim() ? `, ${inner.trim()}` : ''))
+          .replace(/[()[\]{}<>]/g, '');
+      })
+      .join('');
+  }
+
   public buildTextPost(params: {
     authorUrn: string;
     commentary: string;
@@ -68,7 +86,7 @@ export class PostPayloadBuilder {
 
     const base: Record<string, unknown> = {
       author: params.authorUrn,
-      commentary: params.commentary,
+      commentary: this.sanitizeCommentary(params.commentary),
       visibility: params.visibility,
       distribution: {
         feedDistribution: 'MAIN_FEED',
