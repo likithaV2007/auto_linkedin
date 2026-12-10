@@ -3,7 +3,7 @@ import * as crypto from 'node:crypto';
 import type { NavSectionId } from '@dev2linkedin/shared-types';
 
 export interface SidebarViewState {
-  activeSection: NavSectionId;
+  activeSection: NavSectionId | null;
   linkedinConnected: boolean;
   linkedinMemberName: string | null;
   projectName: string | null;
@@ -14,7 +14,7 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'dev2linkedin.navigationView';
   private view?: vscode.WebviewView;
   private state: SidebarViewState = {
-    activeSection: 'project-analysis',
+    activeSection: null,
     linkedinConnected: false,
     linkedinMemberName: null,
     projectName: null,
@@ -315,7 +315,7 @@ export class Dev2LinkedInSidebarProvider implements vscode.WebviewViewProvider {
     </div>
 
     <nav class="nav" aria-label="Dev2Share sidebar">
-      <button type="button" class="nav-btn active" data-section="project-analysis">
+      <button type="button" class="nav-btn" data-section="project-analysis">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
           <circle cx="12" cy="13" r="2.5" />

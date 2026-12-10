@@ -1563,7 +1563,7 @@ export class DashboardPanelManager implements vscode.Disposable {
     const projectName =
       this.getSelectedProject()?.projectName ?? state.workspace.name ?? null;
     this.onSidebarSync?.({
-      activeSection: state.activeSection,
+      activeSection: this.panel ? state.activeSection : null,
       linkedinConnected: state.linkedinConnected,
       linkedinMemberName: state.linkedinMemberName,
       projectName,
