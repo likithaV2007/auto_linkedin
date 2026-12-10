@@ -69,9 +69,7 @@ export function App(): React.ReactElement {
         if (msg.payload.postDrafts.length > 0) {
           setDraftText(msg.payload.postDrafts[0].fullText);
         }
-        setIsLoading(false);
         setIsGeneratingPost(false);
-        setIsPublishing(false);
         if (msg.payload.linkedinConnected) {
           setIsConnectingLinkedIn(false);
         }
@@ -89,6 +87,7 @@ export function App(): React.ReactElement {
         }
         if (!msg.isLoading) {
           setIsGeneratingPost(false);
+          setIsPublishing(false);
         }
       } else if (msg.type === 'extension:success') {
         setIsLoading(false);
@@ -404,6 +403,10 @@ export function App(): React.ReactElement {
             onApproveAndPublish={() => {
               if (!activeDraft) return;
               setIsPublishing(true);
+              setIsLoading(true);
+              setLoadingTitle('Publishing to LinkedIn');
+              setLoadingText('Preparing media and submitting your post...');
+              setLoadingProgress(10);
               vscode.postMessage({
                 type: 'webview:approveAndPublish',
                 draftId: activeDraft.draftId,
@@ -530,7 +533,7 @@ export function App(): React.ReactElement {
           <div className="w-full max-w-md rounded-2xl border border-danger/50 bg-panel p-6 shadow-2xl space-y-4">
             <div className="space-y-1.5">
               <h3 id="dev2share-error-title" className="text-base font-semibold text-red-300">
-                Analysis Failed
+                Action Failed
               </h3>
               <p className="text-xs text-red-200 leading-relaxed">{errorPopup}</p>
             </div>

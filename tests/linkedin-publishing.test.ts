@@ -90,6 +90,74 @@ describe('LinkedIn Publishing Engine (Milestone 10)', () => {
     expect(imageUrn).toBe('urn:li:image:123');
   });
 
+  it('polls WAITING_UPLOAD and PROCESSING images until AVAILABLE and handles PROCESSING_FAILED', async () => {
+    let statusCalls = 0;
+    const pollFetcher = (async (url: string, init?: RequestInit) => {
+      if (url.includes('initializeUpload')) {
+        return new Response(
+          JSON.stringify({
+            value: { uploadUrl: 'https://upload.linkedin.com/1', image: 'urn:li:image:456' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (init?.method === 'PUT') {
+        return new Response('', { status: 201 });
+      }
+      statusCalls++;
+      if (statusCalls === 1) {
+        return new Response(JSON.stringify({ status: 'WAITING_UPLOAD' }), { status: 200 });
+      }
+      if (statusCalls === 2) {
+        return new Response(JSON.stringify({ status: 'PROCESSING' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ status: 'AVAILABLE' }), { status: 200 });
+    }) as typeof fetch;
+
+    const images = new LinkedInImagesService('202501', pollFetcher, {
+      initialIntervalMs: 1,
+      maxIntervalMs: 2,
+      maxTimeoutMs: 500,
+      sleep: async () => {},
+    });
+    const imageUrn = await images.uploadApprovedImage({
+      accessToken: 'tok',
+      ownerUrn: 'urn:li:person:1',
+      bytes: new Uint8Array([1, 2, 3]),
+      approved: true,
+    });
+    expect(imageUrn).toBe('urn:li:image:456');
+    expect(statusCalls).toBe(3);
+
+    const failedFetcher = (async (url: string, init?: RequestInit) => {
+      if (url.includes('initializeUpload')) {
+        return new Response(
+          JSON.stringify({
+            value: { uploadUrl: 'https://upload.linkedin.com/1', image: 'urn:li:image:457' },
+          }),
+          { status: 200 },
+        );
+      }
+      if (init?.method === 'PUT') return new Response('', { status: 201 });
+      return new Response(
+        JSON.stringify({ status: 'PROCESSING_FAILED', processingFailureReason: 'CORRUPT_IMAGE' }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+    const failedImages = new LinkedInImagesService('202501', failedFetcher, {
+      initialIntervalMs: 1,
+      sleep: async () => {},
+    });
+    await expect(
+      failedImages.uploadApprovedImage({
+        accessToken: 'tok',
+        ownerUrn: 'urn:li:person:1',
+        bytes: new Uint8Array([1, 2, 3]),
+        approved: true,
+      }),
+    ).rejects.toMatchObject({ code: 'upload_failed' });
+  });
+
   it('uploads approved video in chunks, finalizes, and checks status', async () => {
     const progress: number[] = [];
     const fetcher = (async (url: string, init?: RequestInit) => {

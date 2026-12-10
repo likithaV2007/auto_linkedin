@@ -247,27 +247,69 @@ export class ImageBinaryUploader {
   }
 }
 
+export interface MediaPollOptions {
+  initialIntervalMs?: number;
+  maxIntervalMs?: number;
+  maxTimeoutMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
 export class MediaProcessingStatusChecker {
   private readonly mapper = new LinkedInResponseMapper();
 
   constructor(
     private readonly apiVersion = DEFAULT_LINKEDIN_API_VERSION,
     private readonly fetcher: typeof fetch = fetch,
+    private readonly pollOptions: MediaPollOptions = {},
   ) {}
 
   public async verifyReady(accessToken: string, imageUrn: string): Promise<void> {
     const url = `https://api.linkedin.com/rest/images/${encodeURIComponent(imageUrn)}`;
-    const res = await this.fetcher(url, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'LinkedIn-Version': this.apiVersion,
-        'X-Restli-Protocol-Version': '2.0.0',
-      },
-    });
-    if (!res.ok) throw this.mapper.mapHttpError(res.status, 'Media status check failed');
-    const data = (await res.json()) as { status?: string };
-    if (data.status !== 'AVAILABLE') {
-      throw new LinkedInPublishError('media_processing_delay', `Media status is ${data.status ?? 'UNKNOWN'}.`);
+    const initialIntervalMs = this.pollOptions.initialIntervalMs ?? 1000;
+    const maxIntervalMs = this.pollOptions.maxIntervalMs ?? 5000;
+    const maxTimeoutMs = this.pollOptions.maxTimeoutMs ?? 45000;
+    const sleep =
+      this.pollOptions.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+    const startMs = Date.now();
+    let delayMs = initialIntervalMs;
+
+    while (true) {
+      const res = await this.fetcher(url, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'LinkedIn-Version': this.apiVersion,
+          'X-Restli-Protocol-Version': '2.0.0',
+        },
+      });
+      if (res.status >= 500) {
+        if (Date.now() - startMs + delayMs > maxTimeoutMs) {
+          throw this.mapper.mapHttpError(res.status, 'Media status check failed');
+        }
+        await sleep(delayMs);
+        delayMs = Math.min(maxIntervalMs, delayMs * 2);
+        continue;
+      }
+      if (!res.ok) throw this.mapper.mapHttpError(res.status, 'Media status check failed');
+      const data = (await res.json()) as { status?: string; processingFailureReason?: string };
+      if (data.status === 'AVAILABLE') {
+        return;
+      }
+      if (data.status === 'PROCESSING_FAILED') {
+        const reason = data.processingFailureReason ? ` (${data.processingFailureReason})` : '';
+        throw new LinkedInPublishError('upload_failed', `LinkedIn failed to process the uploaded image${reason}.`);
+      }
+      if (data.status !== 'WAITING_UPLOAD' && data.status !== 'PROCESSING') {
+        throw new LinkedInPublishError('media_processing_delay', `Media status is ${data.status ?? 'UNKNOWN'}.`);
+      }
+      if (Date.now() - startMs + delayMs > maxTimeoutMs) {
+        throw new LinkedInPublishError(
+          'media_processing_delay',
+          `Timed out waiting for LinkedIn image processing (last status: ${data.status}).`,
+        );
+      }
+      await sleep(delayMs);
+      delayMs = Math.min(maxIntervalMs, delayMs * 2);
     }
   }
 }
@@ -277,10 +319,14 @@ export class LinkedInImagesService {
   private readonly uploader: ImageBinaryUploader;
   private readonly checker: MediaProcessingStatusChecker;
 
-  constructor(apiVersion = DEFAULT_LINKEDIN_API_VERSION, fetcher: typeof fetch = fetch) {
+  constructor(
+    apiVersion = DEFAULT_LINKEDIN_API_VERSION,
+    fetcher: typeof fetch = fetch,
+    pollOptions: MediaPollOptions = {},
+  ) {
     this.initializer = new ImageUploadInitializer(apiVersion, fetcher);
     this.uploader = new ImageBinaryUploader(fetcher);
-    this.checker = new MediaProcessingStatusChecker(apiVersion, fetcher);
+    this.checker = new MediaProcessingStatusChecker(apiVersion, fetcher, pollOptions);
   }
 
   public async uploadApprovedImage(params: {

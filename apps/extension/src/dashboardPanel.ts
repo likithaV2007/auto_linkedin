@@ -1377,6 +1377,13 @@ export class DashboardPanelManager implements vscode.Disposable {
     const selectedImages = selectedMedia.filter((m) => m.kind === 'logo' || m.kind === 'image');
 
     try {
+      this.postMessage({
+        type: 'extension:loading',
+        isLoading: true,
+        title: 'Publishing to LinkedIn',
+        statusText: 'Authorizing publication...',
+        progress: 15,
+      });
       const approvalPayload = {
         authorUrn: this.linkedinMemberUrn,
         fullText: draft.fullText,
@@ -1401,6 +1408,13 @@ export class DashboardPanelManager implements vscode.Disposable {
       const uploadedUrns: string[] = [];
       if (selectedVideos.length > 0) {
         const videoFile = selectedVideos[0];
+        this.postMessage({
+          type: 'extension:loading',
+          isLoading: true,
+          title: 'Publishing to LinkedIn',
+          statusText: `Uploading video "${videoFile.name}" to LinkedIn...`,
+          progress: 35,
+        });
         const validation = await validateMediaFile(videoFile.filePath, 'video');
         if (!validation.valid) {
           throw new Error(validation.error ?? 'Selected video failed validation.');
@@ -1412,11 +1426,33 @@ export class DashboardPanelManager implements vscode.Disposable {
           ownerUrn: this.linkedinMemberUrn,
           bytes,
           approved: true,
+          onProgress: (percent, stage) => {
+            const mapped = Math.min(80, 35 + Math.round((percent / 100) * 45));
+            this.postMessage({
+              type: 'extension:loading',
+              isLoading: true,
+              title: 'Publishing to LinkedIn',
+              statusText:
+                stage === 'processing'
+                  ? 'LinkedIn is processing your video...'
+                  : 'Uploading video to LinkedIn...',
+              progress: mapped,
+            });
+          },
         });
         uploadedUrns.push(videoUrn);
       } else if (selectedImages.length > 0) {
         const imageService = new LinkedInImagesService(apiVersion);
-        for (const img of selectedImages.slice(0, 9)) {
+        const imagesToUpload = selectedImages.slice(0, 9);
+        for (let i = 0; i < imagesToUpload.length; i += 1) {
+          const img = imagesToUpload[i];
+          this.postMessage({
+            type: 'extension:loading',
+            isLoading: true,
+            title: 'Publishing to LinkedIn',
+            statusText: `Uploading image ${i + 1} of ${imagesToUpload.length} (${img.name})...`,
+            progress: 25 + Math.round(((i + 1) / imagesToUpload.length) * 50),
+          });
           const validation = await validateMediaFile(img.filePath, 'image');
           if (!validation.valid) {
             throw new Error(validation.error ?? `Selected image "${img.name}" failed validation.`);
@@ -1432,6 +1468,14 @@ export class DashboardPanelManager implements vscode.Disposable {
           uploadedUrns.push(imageUrn);
         }
       }
+
+      this.postMessage({
+        type: 'extension:loading',
+        isLoading: true,
+        title: 'Publishing to LinkedIn',
+        statusText: 'Submitting post to LinkedIn...',
+        progress: 88,
+      });
 
       const contentHash = this.idempotencyManager.hashContent(
         this.linkedinMemberUrn,
