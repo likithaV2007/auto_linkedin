@@ -341,6 +341,7 @@ export class DashboardPanelManager implements vscode.Disposable {
         this.loadingProgress = 0;
         this.activeRefreshPromise = null;
         this.refreshState();
+        this.postMessage({ type: 'extension:loading', isLoading: false, statusText: '', progress: 0 });
       }
 
       return this.detectedProjects;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AI_MODEL_CATALOG,
   NAV_SECTIONS,
@@ -38,6 +38,7 @@ export function App(): React.ReactElement {
   const [brainstorm, setBrainstorm] = useState<string>('');
   const [isGeneratingPost, setIsGeneratingPost] = useState<boolean>(false);
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
+  const isPublishingRef = useRef<boolean>(false);
   const [isConnectingLinkedIn, setIsConnectingLinkedIn] = useState<boolean>(false);
   const [connectSeconds, setConnectSeconds] = useState<number>(0);
   const [successPopup, setSuccessPopup] = useState<{ title: string; message: string } | null>(null);
@@ -69,6 +70,9 @@ export function App(): React.ReactElement {
         if (msg.payload.postDrafts.length > 0) {
           setDraftText(msg.payload.postDrafts[0].fullText);
         }
+        if (!isPublishingRef.current) {
+          setIsLoading(false);
+        }
         setIsGeneratingPost(false);
         if (msg.payload.linkedinConnected) {
           setIsConnectingLinkedIn(false);
@@ -87,17 +91,20 @@ export function App(): React.ReactElement {
         }
         if (!msg.isLoading) {
           setIsGeneratingPost(false);
+          isPublishingRef.current = false;
           setIsPublishing(false);
         }
       } else if (msg.type === 'extension:success') {
         setIsLoading(false);
         setIsGeneratingPost(false);
+        isPublishingRef.current = false;
         setIsPublishing(false);
         setIsConnectingLinkedIn(false);
         setSuccessPopup({ title: msg.title, message: msg.message });
       } else if (msg.type === 'extension:apiKeyRequired') {
         setIsLoading(false);
         setIsGeneratingPost(false);
+        isPublishingRef.current = false;
         setIsPublishing(false);
         setApiKeyPopup({ provider: msg.provider, message: msg.message });
       } else if (msg.type === 'extension:error') {
@@ -105,6 +112,7 @@ export function App(): React.ReactElement {
         setErrorPopup(msg.message);
         setIsLoading(false);
         setIsGeneratingPost(false);
+        isPublishingRef.current = false;
         setIsPublishing(false);
         setIsConnectingLinkedIn(false);
       }
@@ -402,6 +410,7 @@ export function App(): React.ReactElement {
             }}
             onApproveAndPublish={() => {
               if (!activeDraft) return;
+              isPublishingRef.current = true;
               setIsPublishing(true);
               setIsLoading(true);
               setLoadingTitle('Publishing to LinkedIn');
