@@ -305,4 +305,45 @@ describe('AI Project Analysis Engine (Milestone 05)', () => {
     expect(models.some((m) => m.id === 'hidden-model')).toBe(false);
     expect(models[0].id).toBe('deepseek-v4.1-flash');
   });
+
+  it('instantiates and analyses cleanly for every provider and model in AI_MODEL_CATALOG', async () => {
+    const mockFetch = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u.includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify(validPayload) }] } }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.includes('/api/chat')) {
+        return new Response(JSON.stringify({ message: { content: JSON.stringify(validPayload) } }), {
+          status: 200,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(validPayload) } }],
+          usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+        }),
+        { status: 200 },
+      );
+    });
+
+    const service = new ProjectAnalysisService();
+    let testedModels = 0;
+    for (const entry of AI_MODEL_CATALOG) {
+      for (const model of entry.models) {
+        const key = entry.id === 'ollama' ? '' : 'test-key-123';
+        const provider = createAIProvider(entry.id, key, model.id, mockFetch as typeof fetch);
+        const res = await service.analyse(provider, baseManifest);
+        expect(res.provider).toBe(entry.id);
+        expect(res.projectName).toBe('dev2linkedin');
+        testedModels += 1;
+      }
+    }
+    expect(AI_MODEL_CATALOG.length).toBe(6);
+    expect(testedModels).toBeGreaterThanOrEqual(20);
+  });
 });

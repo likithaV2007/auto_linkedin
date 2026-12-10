@@ -286,13 +286,17 @@ export class DashboardPanelManager implements vscode.Disposable {
             this.lastAnalyseFailed = true;
             this.aiAnalysis = null;
             this.aiAnalysisError = errMsg;
-            this.detectedProjects = [];
-            this.selectedProjectId = null;
-            this.uploadedMedia = [];
+            this.detectedProjects = candidateProjects;
+            if (
+              this.detectedProjects.length > 0 &&
+              !this.detectedProjects.some((p) => p.projectId === this.selectedProjectId)
+            ) {
+              this.selectedProjectId = this.detectedProjects[0].projectId;
+            }
             this.postMessage({ type: 'extension:loading', isLoading: false, statusText: '', progress: 0 });
             this.postMessage({ type: 'extension:error', message: errMsg });
-            void vscode.window.showErrorMessage(`Dev2Share: ${errMsg}`, { modal: true });
-            return [];
+            void vscode.window.showErrorMessage(`Dev2Share: ${errMsg}`);
+            return this.detectedProjects;
           }
           this.aiAnalysisError = null;
         }
@@ -453,18 +457,19 @@ export class DashboardPanelManager implements vscode.Disposable {
     const msg = result.value;
     switch (msg.type) {
       case 'webview:ready':
-        void this.restoreLinkedInSession();
-        void this.syncAiKeyStatus();
-        if (this.isAnalysing) {
-          this.postMessage({
-            type: 'extension:loading',
-            isLoading: true,
-            statusText: this.loadingStatusText,
-            progress: this.loadingProgress,
-          });
-        } else {
-          this.postState();
-        }
+        void (async () => {
+          await Promise.all([this.restoreLinkedInSession(), this.syncAiKeyStatus()]);
+          if (this.isAnalysing) {
+            this.postMessage({
+              type: 'extension:loading',
+              isLoading: true,
+              statusText: this.loadingStatusText,
+              progress: this.loadingProgress,
+            });
+          } else {
+            this.postState();
+          }
+        })();
         break;
       case 'webview:refresh':
         void this.refreshProjects();
@@ -791,6 +796,73 @@ export class DashboardPanelManager implements vscode.Disposable {
     ];
   }
 
+  private async buildAiCandidateChain(): Promise<
+    Array<{ providerId: AIProviderId; modelId: string; apiKey: string; label: string }>
+  > {
+    const candidates: Array<{
+      providerId: AIProviderId;
+      modelId: string;
+      apiKey: string;
+      label: string;
+    }> = [];
+    const seen = new Set<string>();
+
+    const pushCandidate = (providerId: AIProviderId, modelId: string, apiKey: string) => {
+      const key = `${providerId}:${modelId}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const entry = AI_MODEL_CATALOG.find((p) => p.id === providerId);
+      candidates.push({
+        providerId,
+        modelId,
+        apiKey,
+        label: `${entry?.name ?? providerId} (${modelId})`,
+      });
+    };
+
+    // 1. User's currently selected provider & model first
+    if (this.aiApiKey || this.aiProvider === 'ollama') {
+      pushCandidate(this.aiProvider, this.aiModel, this.aiApiKey);
+    }
+
+    // 2. Other models on the same provider (helps immediately on per-model 429 rate limits)
+    if (this.aiApiKey || this.aiProvider === 'ollama') {
+      const sameProviderEntry = AI_MODEL_CATALOG.find((p) => p.id === this.aiProvider);
+      const dynamicList = this.dynamicModels[this.aiProvider] ?? [];
+      const fallbackModels = [
+        ...dynamicList.map((m) => m.id),
+        ...(sameProviderEntry?.models.map((m) => m.id) ?? []),
+      ];
+      let addedSameProvider = 0;
+      for (const mId of fallbackModels) {
+        if (mId === this.aiModel) continue;
+        pushCandidate(this.aiProvider, mId, this.aiApiKey);
+        addedSameProvider += 1;
+        if (addedSameProvider >= 3) break;
+      }
+    }
+
+    // 3. Other providers that already have a saved API key in SecretStorage
+    for (const entry of AI_MODEL_CATALOG) {
+      if (entry.id === this.aiProvider) continue;
+      const stored = (await this.context.secrets?.get(`dev2linkedin.aiKey.${entry.id}`))?.trim() ?? '';
+      if (stored) {
+        const modelId = this.dynamicModels[entry.id]?.[0]?.id ?? entry.models[0]?.id;
+        if (modelId) {
+          pushCandidate(entry.id, modelId, stored);
+        }
+      } else if (entry.id === 'ollama') {
+        const ollamaCheck = await verifyProviderApiKey('ollama', '');
+        if (ollamaCheck.valid) {
+          const modelId = this.dynamicModels.ollama?.[0]?.id ?? entry.models[0]?.id ?? 'llama3.2';
+          pushCandidate('ollama', modelId, '');
+        }
+      }
+    }
+
+    return candidates.slice(0, 8);
+  }
+
   private async runAiProjectAnalysis(
     project: ProjectManifest,
     workspacePath: string,
@@ -820,42 +892,60 @@ export class DashboardPanelManager implements vscode.Disposable {
       }
     }
 
-    // Strictly use ONLY the user's chosen provider & model — never silently switch models.
+    const candidates = await this.buildAiCandidateChain();
     const manifest = buildSanitizedProjectManifest(
       project,
       usingLocalOllama ? true : this.cloudAiConsent,
     );
-    try {
-      emitProgress?.(44, `Analysing architecture & features via ${chosenEntry.name} (${this.aiModel})...`);
-      const provider = createAIProvider(this.aiProvider, this.aiApiKey, this.aiModel);
-      const result = await this.aiAnalysisService.analyse(provider, manifest, excerpts);
-      emitProgress?.(54, 'Validating AI response against source evidence...');
-      this.aiAnalysis = result;
 
-      const workflowLines = result.userWorkflow?.length
-        ? `How it works:\n${result.userWorkflow.map((w, idx) => `${idx + 1}. ${w}`).join('\n')}`
-        : '';
-      const featureLines = result.features
-        .map((f) => `- ${f.claim} [${f.confidence ?? 'Confirmed'} • ${f.evidenceSource}]`)
-        .join('\n');
+    let lastError = 'AI analysis failed.';
+    for (let i = 0; i < candidates.length; i += 1) {
+      const candidate = candidates[i];
+      try {
+        emitProgress?.(
+          44,
+          i === 0
+            ? `Analysing architecture & features via ${candidate.label}...`
+            : `Switching to fallback AI model: ${candidate.label}...`,
+        );
+        const provider = createAIProvider(candidate.providerId, candidate.apiKey, candidate.modelId);
+        const result = await this.aiAnalysisService.analyse(provider, manifest, excerpts);
+        emitProgress?.(54, 'Validating AI response against source evidence...');
+        this.aiAnalysis = result;
 
-      const aiSummary = [
-        result.executiveSummary || result.description,
-        result.problemSolved ? `Problem it solves: ${result.problemSolved}` : '',
-        workflowLines,
-        result.architecture ? `How it's structured: ${result.architecture}` : '',
-        featureLines ? `Verified Features:\n${featureLines}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n\n');
+        if (candidate.providerId !== this.aiProvider || candidate.modelId !== this.aiModel) {
+          this.aiProvider = candidate.providerId;
+          this.aiModel = candidate.modelId;
+          this.aiApiKey = candidate.apiKey;
+          this.aiKeyConfigured = candidate.apiKey.length > 0;
+        }
 
-      project.brainstorm = aiSummary;
-      return { ok: true };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.logger.warn(`Selected AI model ${this.aiProvider} (${this.aiModel}) failed`, err);
-      return { ok: false, error: msg };
+        const workflowLines = result.userWorkflow?.length
+          ? `How it works:\n${result.userWorkflow.map((w, idx) => `${idx + 1}. ${w}`).join('\n')}`
+          : '';
+        const featureLines = result.features
+          .map((f) => `- ${f.claim} [${f.confidence ?? 'Confirmed'} • ${f.evidenceSource}]`)
+          .join('\n');
+
+        const aiSummary = [
+          result.executiveSummary || result.description,
+          result.problemSolved ? `Problem it solves: ${result.problemSolved}` : '',
+          workflowLines,
+          result.architecture ? `How it's structured: ${result.architecture}` : '',
+          featureLines ? `Verified Features:\n${featureLines}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        project.brainstorm = aiSummary;
+        return { ok: true };
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`AI model ${candidate.label} failed, trying next fallback if available`, err);
+      }
     }
+
+    return { ok: false, error: lastError };
   }
 
   private async handleGeneratePost(
@@ -981,18 +1071,35 @@ export class DashboardPanelManager implements vscode.Disposable {
           (this.cloudAiConsent && Boolean(this.aiApiKey));
 
         if (canUseAiWriter) {
-          const chosenEntry = AI_MODEL_CATALOG.find((p) => p.id === this.aiProvider) ?? AI_MODEL_CATALOG[0];
-          emitPostProgress(65, `Preparing your LinkedIn post via ${chosenEntry.name} (${this.aiModel})...`);
-          try {
-            const provider = createAIProvider(this.aiProvider, this.aiApiKey, this.aiModel);
-            draft = await this.postGen.generateWithAiProvider(
-              provider,
-              selected,
-              genOptions,
-              this.aiAnalysis,
+          const candidates = await this.buildAiCandidateChain();
+          for (let i = 0; i < candidates.length; i += 1) {
+            const candidate = candidates[i];
+            emitPostProgress(
+              65,
+              i === 0
+                ? `Preparing your LinkedIn post via ${candidate.label}...`
+                : `Switching to fallback AI model: ${candidate.label}...`,
             );
-          } catch (err) {
-            this.logger.warn('AI post writer failed, falling back to structured narrative composer', err);
+            try {
+              const provider = createAIProvider(candidate.providerId, candidate.apiKey, candidate.modelId);
+              draft = await this.postGen.generateWithAiProvider(
+                provider,
+                selected,
+                genOptions,
+                this.aiAnalysis,
+              );
+              if (candidate.providerId !== this.aiProvider || candidate.modelId !== this.aiModel) {
+                this.aiProvider = candidate.providerId;
+                this.aiModel = candidate.modelId;
+                this.aiApiKey = candidate.apiKey;
+                this.aiKeyConfigured = candidate.apiKey.length > 0;
+              }
+              break;
+            } catch (err) {
+              this.logger.warn(`AI post writer ${candidate.label} failed, trying fallback`, err);
+            }
+          }
+          if (!draft) {
             emitPostProgress(82, 'AI writer unavailable — composing structured LinkedIn draft...');
           }
         } else {

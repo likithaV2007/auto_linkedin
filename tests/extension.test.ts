@@ -247,7 +247,6 @@ describe('Dev2LinkedIn Extension Core', () => {
       expect(res).toBeUndefined();
       expect(showErrorMessage).toHaveBeenCalledWith(
         expect.stringContaining('AI analysis failed'),
-        { modal: true },
       );
       expect(showInformationMessage).not.toHaveBeenCalled();
     } finally {

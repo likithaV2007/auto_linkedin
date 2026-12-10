@@ -276,6 +276,7 @@ export function App(): React.ReactElement {
               });
               return;
             }
+            setIsLoading(true);
             setLoadingTitle('Analysing Project');
             setLoadingText('Scanning project files, logo, and tech stack...');
             setLoadingProgress(5);
