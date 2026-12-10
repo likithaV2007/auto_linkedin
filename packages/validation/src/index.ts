@@ -319,6 +319,33 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
       };
     }
 
+    case 'webview:submitSupportComplaint': {
+      if (
+        typeof record.category !== 'string' ||
+        record.category.trim().length === 0 ||
+        typeof record.subject !== 'string' ||
+        record.subject.trim().length === 0 ||
+        typeof record.message !== 'string' ||
+        record.message.trim().length === 0
+      ) {
+        return { ok: false, error: 'Category, subject, and message are required for support complaints.' };
+      }
+      return {
+        ok: true,
+        value: {
+          type: 'webview:submitSupportComplaint',
+          category: record.category.trim().slice(0, 80),
+          subject: record.subject.trim().slice(0, 200),
+          message: record.message.trim().slice(0, 4000),
+          userEmail:
+            typeof record.userEmail === 'string' && record.userEmail.trim().length > 0
+              ? record.userEmail.trim().slice(0, 160)
+              : undefined,
+          includeDiagnostics: Boolean(record.includeDiagnostics),
+        },
+      };
+    }
+
     case 'webview:runCommand': {
       if (typeof record.command !== 'string' || !VALID_COMMANDS.has(record.command)) {
         return { ok: false, error: `Invalid command: ${String(record.command)}` };

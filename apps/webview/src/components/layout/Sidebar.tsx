@@ -1,5 +1,5 @@
 import React from 'react';
-import { FolderSearch, Rocket, Send, Zap } from 'lucide-react';
+import { FolderSearch, LifeBuoy, Rocket, Send, Zap } from 'lucide-react';
 import { LinkedInIcon } from '../icons/LinkedInIcon';
 import { NAV_SECTIONS, type NavSectionId } from '@dev2linkedin/shared-types';
 
@@ -17,6 +17,7 @@ const SECTION_ICONS: Record<NavSectionId, React.ComponentType<{ className?: stri
   'project-analysis': FolderSearch,
   'post-studio': Send,
   'linkedin-settings': LinkedInIcon,
+  'help-support': LifeBuoy,
 };
 
 export function Sidebar({

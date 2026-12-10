@@ -81,26 +81,28 @@ export class AIConcurrencyManager {
     const providerKey = params.isLocalOllama ? `ollama-local:${userKey}` : params.provider;
     const modelKey = `${providerKey}:${params.model}`;
 
-    const userCount = this.activeByUser.get(userKey) ?? 0;
-    const providerCount = this.activeByProvider.get(providerKey) ?? 0;
-    const modelCount = this.activeByModel.get(modelKey) ?? 0;
-
-    if (userCount >= this.limits.maxConcurrentPerUser) {
-      throw new Error('Per-user AI concurrency limit reached. Please wait for an active request.');
-    }
-    if (providerCount >= this.limits.maxConcurrentPerProvider) {
-      throw new Error(`Provider concurrency limit reached for ${params.provider}.`);
-    }
-    if (modelCount >= this.limits.maxConcurrentPerModel) {
-      throw new Error(`Model concurrency limit reached for ${params.model}.`);
-    }
-
     if (!params.isLocalOllama) {
       const usage = await this.getUserDailyUsage(params.tenantId, params.userId);
       if (usage.totalTokens >= this.limits.maxDailyTokensPerUser) {
         throw new Error('Daily AI token quota exceeded for user.');
       }
     }
+
+    const waitDeadline = Date.now() + (params.timeoutMs ?? 20_000);
+    while (
+      (this.activeByUser.get(userKey) ?? 0) >= this.limits.maxConcurrentPerUser ||
+      (this.activeByProvider.get(providerKey) ?? 0) >= this.limits.maxConcurrentPerProvider ||
+      (this.activeByModel.get(modelKey) ?? 0) >= this.limits.maxConcurrentPerModel
+    ) {
+      if (Date.now() >= waitDeadline) {
+        throw new Error('Timed out waiting for an available AI concurrency slot.');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+
+    const userCount = this.activeByUser.get(userKey) ?? 0;
+    const providerCount = this.activeByProvider.get(providerKey) ?? 0;
+    const modelCount = this.activeByModel.get(modelKey) ?? 0;
 
     this.activeByUser.set(userKey, userCount + 1);
     this.activeByProvider.set(providerKey, providerCount + 1);

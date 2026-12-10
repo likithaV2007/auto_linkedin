@@ -85,6 +85,7 @@ export class RetryManager {
         if (!isRetryable || attempt === maxRetries) {
           throw err;
         }
+        await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
       }
     }
     throw lastError;

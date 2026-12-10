@@ -389,4 +389,58 @@ describe('Multi-Tenant, Concurrent & Scalable Backend (Phases 2-11)', () => {
     expect(finalSnap.errorRate).toBe(0);
     expect(finalSnap.jobs.completed).toBe(10 + 50 + 100 + 500);
   });
+
+  it('queues and completes 20 simultaneous projects for a single user without concurrency failures', async () => {
+    const store = new InProcessSharedStore();
+    const inst = createMultiTenantBackendServer({
+      config: {
+        port: 0,
+        linkedinRedirectUri: 'http://127.0.0.1:4100/auth/linkedin/callback',
+        linkedinApiVersion: '202610',
+        authSigningSecret: 'twenty-projects-burst-secret-1234',
+        workerConcurrency: 20,
+      },
+      store,
+    });
+    instancesToClose.push(inst);
+    const url = await listenOnEphemeralPort(inst.server);
+    const token = inst.authService.issueToken({ userId: 'burst-user', tenantId: 'burst-tenant' });
+
+    const jobIds = await Promise.all(
+      Array.from({ length: 20 }, async (_, idx) => {
+        const projRes = await fetch(`${url}/api/projects`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: `BurstProj-${idx}`, projectType: 'react' }),
+        });
+        expect(projRes.status).toBe(201);
+        const { project } = (await projRes.json()) as { project: { projectId: string } };
+        const jobRes = await fetch(`${url}/api/jobs`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ projectId: project.projectId, jobType: 'project-analysis' }),
+        });
+        expect(jobRes.status).toBe(202);
+        const { job } = (await jobRes.json()) as { job: { jobId: string } };
+        return job.jobId;
+      }),
+    );
+
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const snap = inst.metrics.snapshot();
+      if (snap.jobs.completed >= 20) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
+    const statuses = await Promise.all(
+      jobIds.map(async (id) => {
+        const res = await fetch(`${url}/api/jobs/${id}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        return ((await res.json()) as { job: { status: string } }).job.status;
+      }),
+    );
+    expect(statuses.every((s) => s === 'completed')).toBe(true);
+  });
 });

@@ -1,7 +1,8 @@
 export type NavSectionId =
   | 'project-analysis'
   | 'post-studio'
-  | 'linkedin-settings';
+  | 'linkedin-settings'
+  | 'help-support';
 
 export interface NavSection {
   id: NavSectionId;
@@ -13,7 +14,19 @@ export const NAV_SECTIONS: NavSection[] = [
   { id: 'project-analysis', label: 'Project Analysis', description: 'Analyse project details, brainstorm, and media' },
   { id: 'post-studio', label: 'Preview & Publish', description: 'Edit preview, attach media, and publish to LinkedIn' },
   { id: 'linkedin-settings', label: 'LinkedIn Account', description: 'Connect LinkedIn and view publishing history' },
+  { id: 'help-support', label: 'Help & Support', description: 'Report an issue or send a complaint to the developer' },
 ];
+
+export interface SupportTicketRecord {
+  id: string;
+  category: string;
+  subject: string;
+  message: string;
+  userEmail?: string;
+  projectName?: string;
+  deliveryMethod: 'backend-email' | 'mailto';
+  createdAt: string;
+}
 
 export type IntegrationStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
@@ -560,6 +573,8 @@ export interface DashboardState {
   recentActivity: ActivityItem[];
   pendingApprovals: ApprovalItem[];
   stats: DashboardStats;
+  supportEmail: string;
+  supportTickets: SupportTicketRecord[];
   lastUpdated: string;
   errorMessage?: string;
 }
@@ -600,6 +615,14 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:signInWithLinkedIn' }
   | { type: 'webview:disconnectLinkedIn' }
   | { type: 'webview:decideApproval'; approvalId: string; decision: 'approved' | 'rejected' }
+  | {
+      type: 'webview:submitSupportComplaint';
+      category: string;
+      subject: string;
+      message: string;
+      userEmail?: string;
+      includeDiagnostics?: boolean;
+    }
   | { type: 'webview:runCommand'; command: 'analyseProject' | 'generatePost' | 'openSettings' };
 
 export type ExtensionToWebviewMessage =

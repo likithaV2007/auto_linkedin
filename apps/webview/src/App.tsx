@@ -16,6 +16,7 @@ import { TopHeader } from './components/layout/TopHeader';
 import { ProjectAnalysisPage } from './pages/ProjectAnalysisPage';
 import { PostPublishPage } from './pages/PostPublishPage';
 import { LinkedInAccountPage } from './pages/LinkedInAccountPage';
+import { HelpSupportPage } from './pages/HelpSupportPage';
 import { AIModelSelector } from './components/AIModelSelector';
 
 const vscode = getVsCodeApi();
@@ -454,6 +455,19 @@ export function App(): React.ReactElement {
               vscode.postMessage({ type: 'webview:deleteHistoryItem', historyId })
             }
             onClearHistory={() => vscode.postMessage({ type: 'webview:clearHistory' })}
+          />
+        )}
+
+        {activeNav.id === 'help-support' && (
+          <HelpSupportPage
+            supportEmail={state.supportEmail || 'likitha.arjava@gmail.com'}
+            supportTickets={state.supportTickets ?? []}
+            onSubmitComplaint={(payload) =>
+              vscode.postMessage({
+                type: 'webview:submitSupportComplaint',
+                ...payload,
+              })
+            }
           />
         )}
       </main>

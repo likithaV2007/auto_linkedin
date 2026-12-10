@@ -289,7 +289,11 @@ export function createMultiTenantBackendServer(
     }
 
     let principal: AuthenticatedPrincipal | null = null;
-    if (reqUrl.pathname.startsWith('/api/') && reqUrl.pathname !== '/api/auth/token') {
+    if (
+      reqUrl.pathname.startsWith('/api/') &&
+      reqUrl.pathname !== '/api/auth/token' &&
+      reqUrl.pathname !== '/api/support/complaint'
+    ) {
       principal = authService.authenticateRequest(req);
       if (!principal) {
         finish(401);
@@ -526,6 +530,93 @@ export function createMultiTenantBackendServer(
 
       finish(200);
       sendJson(res, 200, { token: entry.token, identity: entry.identity });
+      return;
+    }
+
+    if (req.method === 'POST' && reqUrl.pathname === '/api/support/complaint') {
+      const body = await readJsonBody<{
+        category?: string;
+        subject?: string;
+        message?: string;
+        userEmail?: string;
+        projectName?: string;
+        projectType?: string;
+        extensionVersion?: string;
+        platform?: string;
+      }>(req);
+      if (!body?.category || !body?.subject || !body?.message) {
+        finish(400);
+        sendJson(res, 400, { error: 'category, subject, and message are required.' });
+        return;
+      }
+
+      const complaintId = crypto.randomUUID();
+      const supportEmail = process.env.SUPPORT_EMAIL_TO ?? 'likitha.arjava@gmail.com';
+      const record = {
+        complaintId,
+        category: body.category.slice(0, 80),
+        subject: body.subject.slice(0, 200),
+        message: body.message.slice(0, 4000),
+        userEmail: body.userEmail?.slice(0, 160),
+        projectName: body.projectName?.slice(0, 120),
+        projectType: body.projectType?.slice(0, 60),
+        extensionVersion: body.extensionVersion?.slice(0, 40),
+        platform: body.platform?.slice(0, 40),
+        createdAt: new Date().toISOString(),
+      };
+      await store.set(`support:complaint:${complaintId}`, record, 30 * 24 * 60 * 60 * 1000);
+
+      let emailSent = false;
+      const resendKey = process.env.RESEND_API_KEY?.trim();
+      const webhookUrl = process.env.SUPPORT_WEBHOOK_URL?.trim();
+      if (resendKey) {
+        try {
+          const emailRes = await fetcher('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${resendKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              from: process.env.SUPPORT_EMAIL_FROM ?? 'Dev2Share Support <onboarding@resend.dev>',
+              to: [supportEmail],
+              reply_to: record.userEmail,
+              subject: `[Dev2Share ${record.category}] ${record.subject}`,
+              text: [
+                `Complaint ID: ${complaintId}`,
+                `Category: ${record.category}`,
+                `From: ${record.userEmail ?? 'Anonymous'}`,
+                `Project: ${record.projectName ?? 'N/A'} (${record.projectType ?? 'N/A'})`,
+                `Environment: Dev2Share ${record.extensionVersion ?? ''} on ${record.platform ?? ''}`,
+                '',
+                record.message,
+              ].join('\n'),
+            }),
+          });
+          emailSent = emailRes.ok;
+        } catch {
+          emailSent = false;
+        }
+      } else if (webhookUrl) {
+        try {
+          const hookRes = await fetcher(webhookUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: supportEmail, ...record }),
+          });
+          emailSent = hookRes.ok;
+        } catch {
+          emailSent = false;
+        }
+      }
+
+      logger.log({
+        level: 'info',
+        event: 'support_complaint_received',
+        detail: { complaintId, category: record.category, emailSent },
+      });
+      finish(201);
+      sendJson(res, 201, { ok: true, complaintId, emailSent, supportEmail });
       return;
     }
 

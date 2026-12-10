@@ -16,6 +16,7 @@ import {
   type ProjectManifest,
   type ProjectMediaItem,
   type SecurityReport,
+  type SupportTicketRecord,
 } from '@dev2linkedin/shared-types';
 import {
   createAIProvider,
@@ -104,6 +105,8 @@ export class DashboardPanelManager implements vscode.Disposable {
   private readonly ideAdapter = new IdeCompatibilityAdapter();
   private readonly securityScanner = new SecurityScanner();
   private readonly securityCache = new SecurityScanCache();
+  private supportTickets: SupportTicketRecord[] = [];
+  private readonly modelCooldownUntil = new Map<string, number>();
   private readonly disposables: vscode.Disposable[] = [];
 
   constructor(
@@ -120,6 +123,10 @@ export class DashboardPanelManager implements vscode.Disposable {
     const savedHistory = this.context.globalState?.get<unknown>('dev2linkedin.publishingHistory');
     if (savedHistory) {
       this.publishingHistory.restoreSnapshot(savedHistory);
+    }
+    const savedTickets = this.context.globalState?.get<SupportTicketRecord[]>('dev2linkedin.supportTickets');
+    if (Array.isArray(savedTickets)) {
+      this.supportTickets = savedTickets;
     }
     const savedDrafts = this.context.globalState?.get<unknown>('dev2linkedin.drafts');
     if (savedDrafts) {
@@ -652,6 +659,9 @@ export class DashboardPanelManager implements vscode.Disposable {
         }
         this.postState();
         break;
+      case 'webview:submitSupportComplaint':
+        void this.submitSupportComplaint(msg);
+        break;
       case 'webview:runCommand':
         if (msg.command === 'analyseProject') {
           void vscode.commands.executeCommand('dev2linkedin.analyseProject');
@@ -825,21 +835,31 @@ export class DashboardPanelManager implements vscode.Disposable {
       pushCandidate(this.aiProvider, this.aiModel, this.aiApiKey);
     }
 
-    // 2. Other models on the same provider (helps immediately on per-model 429 rate limits)
+    // 2. Other models on the same provider (prioritize proven Flash models first on 503/429)
     if (this.aiApiKey || this.aiProvider === 'ollama') {
       const sameProviderEntry = AI_MODEL_CATALOG.find((p) => p.id === this.aiProvider);
       const dynamicList = this.dynamicModels[this.aiProvider] ?? [];
+      const priorityFallbacks =
+        this.aiProvider === 'gemini'
+          ? [
+              'gemini-2.5-flash',
+              'gemini-2.5-flash-lite',
+              'gemini-2.0-flash',
+              'gemini-3-flash-preview',
+              'gemini-3.5-flash-lite',
+            ]
+          : [];
       const fallbackModels = [
-        ...dynamicList.map((m) => m.id),
+        ...priorityFallbacks,
         ...(sameProviderEntry?.models.map((m) => m.id) ?? []),
-        ...(this.aiProvider === 'gemini' ? ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'] : []),
+        ...dynamicList.map((m) => m.id),
       ];
       let addedSameProvider = 0;
       for (const mId of fallbackModels) {
         if (mId === this.aiModel) continue;
         pushCandidate(this.aiProvider, mId, this.aiApiKey);
         addedSameProvider += 1;
-        if (addedSameProvider >= 6) break;
+        if (addedSameProvider >= 10) break;
       }
     }
 
@@ -861,7 +881,7 @@ export class DashboardPanelManager implements vscode.Disposable {
       }
     }
 
-    return candidates.slice(0, 10);
+    return candidates.slice(0, 14);
   }
 
   private async runAiProjectAnalysis(
@@ -900,50 +920,77 @@ export class DashboardPanelManager implements vscode.Disposable {
     );
 
     let lastError = 'AI analysis failed.';
-    for (let i = 0; i < candidates.length; i += 1) {
-      const candidate = candidates[i];
-      try {
-        emitProgress?.(
-          44,
-          i === 0
-            ? `Analysing architecture & features via ${candidate.label}...`
-            : `Switching to fallback AI model: ${candidate.label}...`,
-        );
-        const provider = createAIProvider(candidate.providerId, candidate.apiKey, candidate.modelId);
-        const result = await this.aiAnalysisService.analyse(provider, manifest, excerpts);
-        emitProgress?.(54, 'Validating AI response against source evidence...');
-        this.aiAnalysis = result;
+    const now = Date.now();
+    const healthyCandidates = candidates.filter(
+      (c) => (this.modelCooldownUntil.get(`${c.providerId}:${c.modelId}`) ?? 0) <= now,
+    );
+    const orderedCandidates =
+      healthyCandidates.length > 0
+        ? [
+            ...healthyCandidates,
+            ...candidates.filter((c) => !healthyCandidates.includes(c)),
+          ]
+        : candidates;
 
-        if (candidate.providerId !== this.aiProvider || candidate.modelId !== this.aiModel) {
-          this.aiProvider = candidate.providerId;
-          this.aiModel = candidate.modelId;
-          this.aiApiKey = candidate.apiKey;
-          this.aiKeyConfigured = candidate.apiKey.length > 0;
-        }
-
-        const workflowLines = result.userWorkflow?.length
-          ? `How it works:\n${result.userWorkflow.map((w, idx) => `${idx + 1}. ${w}`).join('\n')}`
-          : '';
-        const featureLines = result.features
-          .map((f) => `- ${f.claim} [${f.confidence ?? 'Confirmed'} • ${f.evidenceSource}]`)
-          .join('\n');
-
-        const aiSummary = [
-          result.executiveSummary || result.description,
-          result.problemSolved ? `Problem it solves: ${result.problemSolved}` : '',
-          workflowLines,
-          result.architecture ? `How it's structured: ${result.architecture}` : '',
-          featureLines ? `Verified Features:\n${featureLines}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n');
-
-        project.brainstorm = aiSummary;
-        return { ok: true };
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`AI model ${candidate.label} failed, trying next fallback if available`, err);
+    for (let pass = 0; pass < 2; pass += 1) {
+      let sawTransient = false;
+      if (pass === 1) {
+        emitProgress?.(44, 'Waiting briefly for AI capacity and retrying...');
+        await new Promise((resolve) => setTimeout(resolve, 1200 + Math.floor(Math.random() * 400)));
       }
+
+      for (let i = 0; i < orderedCandidates.length; i += 1) {
+        const candidate = orderedCandidates[i];
+        try {
+          emitProgress?.(
+            44,
+            i === 0 && pass === 0
+              ? `Analysing architecture & features via ${candidate.label}...`
+              : `Switching to fallback AI model: ${candidate.label}...`,
+          );
+          const provider = createAIProvider(candidate.providerId, candidate.apiKey, candidate.modelId);
+          const result = await this.aiAnalysisService.analyse(provider, manifest, excerpts);
+          emitProgress?.(54, 'Validating AI response against source evidence...');
+          this.aiAnalysis = result;
+
+          if (candidate.providerId !== this.aiProvider || candidate.modelId !== this.aiModel) {
+            this.aiProvider = candidate.providerId;
+            this.aiModel = candidate.modelId;
+            this.aiApiKey = candidate.apiKey;
+            this.aiKeyConfigured = candidate.apiKey.length > 0;
+          }
+
+          const workflowLines = result.userWorkflow?.length
+            ? `How it works:\n${result.userWorkflow.map((w, idx) => `${idx + 1}. ${w}`).join('\n')}`
+            : '';
+          const featureLines = result.features
+            .map((f) => `- ${f.claim} [${f.confidence ?? 'Confirmed'} • ${f.evidenceSource}]`)
+            .join('\n');
+
+          const aiSummary = [
+            result.executiveSummary || result.description,
+            result.problemSolved ? `Problem it solves: ${result.problemSolved}` : '',
+            workflowLines,
+            result.architecture ? `How it's structured: ${result.architecture}` : '',
+            featureLines ? `Verified Features:\n${featureLines}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n');
+
+          project.brainstorm = aiSummary;
+          return { ok: true };
+        } catch (err) {
+          lastError = err instanceof Error ? err.message : String(err);
+          const isTransient = /429|503|rate limit|high demand|timeout|network/i.test(lastError);
+          if (isTransient) {
+            sawTransient = true;
+            this.modelCooldownUntil.set(`${candidate.providerId}:${candidate.modelId}`, Date.now() + 30_000);
+          }
+          this.logger.warn(`AI model ${candidate.label} failed, trying next fallback if available`, err);
+        }
+      }
+
+      if (!sawTransient) break;
     }
 
     return { ok: false, error: lastError };
@@ -1212,8 +1259,91 @@ export class DashboardPanelManager implements vscode.Disposable {
         pendingApprovals: pendingDrafts.length,
         publishedPosts: this.publishingHistory.list().filter((r) => r.status === 'success').length,
       },
+      supportEmail:
+        vscode.workspace.getConfiguration('dev2linkedin').get<string>('supportEmail')?.trim() ||
+        'likitha.arjava@gmail.com',
+      supportTickets: [...this.supportTickets],
       lastUpdated: new Date().toISOString(),
     };
+  }
+
+  private async submitSupportComplaint(msg: {
+    category: string;
+    subject: string;
+    message: string;
+    userEmail?: string;
+    includeDiagnostics?: boolean;
+  }): Promise<void> {
+    const supportEmail =
+      vscode.workspace.getConfiguration('dev2linkedin').get<string>('supportEmail')?.trim() ||
+      'likitha.arjava@gmail.com';
+    const backendUrl = (
+      vscode.workspace.getConfiguration('dev2linkedin').get<string>('oauthBackendUrl') ||
+      'https://dev2share-oauth-backend.onrender.com'
+    ).replace(/\/+$/, '');
+    const selected = this.getSelectedProject();
+    const version =
+      typeof this.context.extension.packageJSON?.version === 'string'
+        ? this.context.extension.packageJSON.version
+        : '0.1.0';
+
+    let deliveredByBackend = false;
+    try {
+      const res = await fetch(`${backendUrl}/api/support/complaint`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          category: msg.category,
+          subject: msg.subject,
+          message: msg.message,
+          userEmail: msg.userEmail,
+          projectName: msg.includeDiagnostics ? selected?.projectName : undefined,
+          projectType: msg.includeDiagnostics ? selected?.projectType : undefined,
+          extensionVersion: msg.includeDiagnostics ? version : undefined,
+          platform: msg.includeDiagnostics ? `${process.platform} (${process.arch})` : undefined,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { emailSent?: boolean };
+        deliveredByBackend = Boolean(data.emailSent);
+      }
+    } catch {
+      deliveredByBackend = false;
+    }
+
+    if (!deliveredByBackend) {
+      const diagBlock = msg.includeDiagnostics
+        ? `\n\n---\nProject: ${selected?.projectName ?? 'N/A'} (${selected?.projectType ?? 'N/A'})\nDev2Share: v${version}\nOS: ${process.platform} (${process.arch})`
+        : '';
+      const fromLine = msg.userEmail ? `Reply-To: ${msg.userEmail}\n\n` : '';
+      const mailtoUri =
+        `mailto:${encodeURIComponent(supportEmail)}` +
+        `?subject=${encodeURIComponent(`[Dev2Share ${msg.category}] ${msg.subject}`)}` +
+        `&body=${encodeURIComponent(`${fromLine}${msg.message}${diagBlock}`)}`;
+      await vscode.env.openExternal(vscode.Uri.parse(mailtoUri));
+    }
+
+    const ticket: SupportTicketRecord = {
+      id: crypto.randomUUID(),
+      category: msg.category,
+      subject: msg.subject,
+      message: msg.message,
+      userEmail: msg.userEmail,
+      projectName: selected?.projectName,
+      deliveryMethod: deliveredByBackend ? 'backend-email' : 'mailto',
+      createdAt: new Date().toISOString(),
+    };
+    this.supportTickets = [ticket, ...this.supportTickets].slice(0, 50);
+    await this.context.globalState?.update('dev2linkedin.supportTickets', this.supportTickets);
+    this.postState();
+    this.postMessage({
+      type: 'extension:success',
+      title: deliveredByBackend ? 'Complaint Sent!' : 'Support Email Ready',
+      message: deliveredByBackend
+        ? `Your complaint has been sent directly to ${supportEmail}.`
+        : `Your complaint has been opened in your mail app to send to ${supportEmail}.`,
+    });
   }
 
   private getMergedMedia(): ProjectMediaItem[] {
