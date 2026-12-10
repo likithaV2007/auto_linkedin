@@ -324,11 +324,6 @@ export function ProjectAnalysisPage({
                         </ul>
                       </div>
                     )}
-                    {aiAnalysis.limitations && aiAnalysis.limitations.length > 0 && (
-                      <p className="text-[11px] text-amber-300/90">
-                        <strong>Limitations noted:</strong> {aiAnalysis.limitations.join(' · ')}
-                      </p>
-                    )}
                   </div>
                 ) : (
                   selectedProject.readmeSummary && (

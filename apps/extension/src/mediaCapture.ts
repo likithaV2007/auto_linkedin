@@ -1442,11 +1442,20 @@ async function startTemporaryWebsiteDevServer(
 
   if (!command) return null;
 
-  const proc = childProcess.spawn(command, args, {
-    cwd: workspacePath,
-    detached: process.platform !== 'win32',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  let proc: childProcess.ChildProcess;
+  let spawnFailed = false;
+  try {
+    proc = childProcess.spawn(command, args, {
+      cwd: workspacePath,
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    proc.on('error', () => {
+      spawnFailed = true;
+    });
+  } catch {
+    return null;
+  }
 
   const killTree = () => {
     try {
@@ -1477,7 +1486,7 @@ async function startTemporaryWebsiteDevServer(
 
   const deadline = Date.now() + 25_000;
   while (Date.now() < deadline) {
-    if (proc.exitCode !== null) break;
+    if (spawnFailed || proc.exitCode !== null) break;
     if (detectedUrl) {
       try {
         const res = await fetch(detectedUrl, { signal: AbortSignal.timeout(700) });
@@ -1544,8 +1553,18 @@ export async function autoCaptureProjectMediaDetailed(
     // 1. Website / Full-stack / Extension UI strategy
     if (strategy === 'website' || strategy === 'fullstack') {
       const staticRoutes = await discoverStaticWebsiteRoutes(workspacePath);
-      const runningUrl = await probeRunningDevServer();
+      const isExtensionProj =
+        (options.projectType ?? '').toLowerCase() === 'vscode-extension' ||
+        existsSync(path.join(workspacePath, 'apps', 'extension', 'dist', 'webview', 'index.js')) ||
+        existsSync(path.join(workspacePath, 'apps', 'webview', 'dist', 'index.js')) ||
+        existsSync(path.join(workspacePath, 'dist', 'webview', 'index.js'));
+
+      const runningUrl = isExtensionProj ? null : await probeRunningDevServer();
       let targetUrl = runningUrl;
+      if (!targetUrl && isExtensionProj) {
+        staticServer = await startStaticPreviewServer(workspacePath);
+        targetUrl = staticServer?.url ?? null;
+      }
       if (!targetUrl) {
         staticServer = await startTemporaryWebsiteDevServer(
           workspacePath,

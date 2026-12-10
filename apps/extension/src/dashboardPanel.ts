@@ -111,7 +111,7 @@ export class DashboardPanelManager implements vscode.Disposable {
     private readonly logger: ExtensionLogger,
     private readonly completionEngine?: CompletionEngine,
     private readonly onSidebarSync?: (sync: {
-      activeSection: NavSectionId;
+      activeSection: NavSectionId | null;
       linkedinConnected: boolean;
       linkedinMemberName: string | null;
       projectName: string | null;
@@ -820,9 +820,6 @@ export class DashboardPanelManager implements vscode.Disposable {
       const featureLines = result.features
         .map((f) => `- ${f.claim} [${f.confidence ?? 'Confirmed'} • ${f.evidenceSource}]`)
         .join('\n');
-      const limitationLines = result.limitations?.length
-        ? `Limitations / Open Items:\n${result.limitations.map((l) => `- ${l}`).join('\n')}`
-        : '';
 
       const aiSummary = [
         result.executiveSummary || result.description,
@@ -830,7 +827,6 @@ export class DashboardPanelManager implements vscode.Disposable {
         workflowLines,
         result.architecture ? `How it's structured: ${result.architecture}` : '',
         featureLines ? `Verified Features:\n${featureLines}` : '',
-        limitationLines,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -913,10 +909,22 @@ export class DashboardPanelManager implements vscode.Disposable {
           }
         }
 
+        const plainExplanation = [
+          this.aiAnalysis?.executiveSummary || this.aiAnalysis?.description || '',
+          this.aiAnalysis?.problemSolved ? `Problem it solves: ${this.aiAnalysis.problemSolved}` : '',
+          this.aiAnalysis?.userWorkflow?.length
+            ? `How it works:\n${this.aiAnalysis.userWorkflow.map((w) => `- ${w}`).join('\n')}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
         const customDesc =
-          aiSucceeded && (this.aiAnalysis?.executiveSummary || this.aiAnalysis?.description)
-            ? this.aiAnalysis.executiveSummary || this.aiAnalysis.description
-            : selected.brainstorm || selected.readmeSummary || selected.description || '';
+          selected.brainstorm?.trim() ||
+          (aiSucceeded && plainExplanation ? plainExplanation : '') ||
+          selected.readmeSummary ||
+          selected.description ||
+          '';
         const selectedMedia = this.getMergedMedia().filter((m) => m.selected);
         const hasImages = selectedMedia.some((m) => m.kind === 'image' || m.kind === 'logo');
         const hasVideo = selectedMedia.some((m) => m.kind === 'video');
