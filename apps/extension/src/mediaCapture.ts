@@ -1548,12 +1548,42 @@ export async function renderBackendCodeVisuals(
   return items;
 }
 
+function buildEnrichedEnv(): NodeJS.ProcessEnv {
+  const extraDirs = [
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    path.dirname(process.execPath),
+    process.env.HOME ? path.join(process.env.HOME, '.local', 'bin') : '',
+  ].filter(Boolean);
+  const currentPath = process.env.PATH ?? '';
+  const merged = [...new Set([...currentPath.split(path.delimiter).filter(Boolean), ...extraDirs])].join(
+    path.delimiter,
+  );
+  return { ...process.env, PATH: merged };
+}
+
+function resolveToolExecutable(tool: string): string {
+  if (path.isAbsolute(tool) && existsSync(tool)) return tool;
+  const searchDirs = [
+    ...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    path.dirname(process.execPath),
+  ];
+  for (const dir of searchDirs) {
+    const candidate = path.join(dir, process.platform === 'win32' ? `${tool}.cmd` : tool);
+    if (existsSync(candidate)) return candidate;
+  }
+  return tool;
+}
+
 async function startTemporaryWebsiteDevServer(
   workspacePath: string,
   onProgress?: (percent: number, stageText: string) => void,
   onRequestInstallDependencies?: (packageManager: string) => Promise<boolean>,
 ): Promise<{ url: string; close: () => void } | null> {
   const pkgPath = path.join(workspacePath, 'package.json');
+  const enrichedEnv = buildEnrichedEnv();
   let command: string | null = null;
   let args: string[] = [];
 
@@ -1590,18 +1620,22 @@ async function startTemporaryWebsiteDevServer(
       }
       onProgress?.(46, `Installing website dependencies with ${pm}...`);
       const installOk = await new Promise<boolean>((resolve) => {
-        const inst = childProcess.spawn(pm, ['install'], { cwd: workspacePath, stdio: 'ignore' });
+        const inst = childProcess.spawn(resolveToolExecutable(pm), ['install'], {
+          cwd: workspacePath,
+          env: enrichedEnv,
+          stdio: 'ignore',
+        });
         inst.once('exit', (code) => resolve(code === 0));
         inst.once('error', () => resolve(false));
       });
       if (!installOk) return null;
     }
 
-    command = pm;
+    command = resolveToolExecutable(pm);
     args = ['run', scriptName];
     onProgress?.(50, `Starting ${pm} run ${scriptName} on localhost...`);
   } else if (existsSync(path.join(workspacePath, 'manage.py'))) {
-    command = 'python';
+    command = resolveToolExecutable('python3');
     args = ['manage.py', 'runserver', '127.0.0.1:8000'];
     onProgress?.(50, 'Starting Django development server on localhost...');
   }
@@ -1613,6 +1647,7 @@ async function startTemporaryWebsiteDevServer(
   try {
     proc = childProcess.spawn(command, args, {
       cwd: workspacePath,
+      env: enrichedEnv,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
