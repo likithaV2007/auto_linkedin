@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as childProcess from 'node:child_process';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
@@ -60,7 +61,7 @@ import {
 } from '@dev2linkedin/approval-orchestrator';
 import type { CompletionEngine } from '@dev2linkedin/completion-engine';
 import { detectWorkspaceInfo } from './workspace';
-import { autoCaptureProjectMediaDetailed } from './mediaCapture';
+import { autoCaptureProjectMediaDetailed, type BackendCodeSnippet } from './mediaCapture';
 import { IdeCompatibilityAdapter } from './ideAdapter';
 import type { ExtensionLogger } from './logger';
 
@@ -107,6 +108,7 @@ export class DashboardPanelManager implements vscode.Disposable {
   private readonly securityCache = new SecurityScanCache();
   private supportTickets: SupportTicketRecord[] = [];
   private readonly modelCooldownUntil = new Map<string, number>();
+  private screenPermissionPrompted = false;
   private readonly disposables: vscode.Disposable[] = [];
 
   constructor(
@@ -332,6 +334,8 @@ export class DashboardPanelManager implements vscode.Disposable {
                 );
                 return choice === 'Install Dependencies';
               },
+              captureBackendIdeScreenshots: (snippets, outDir) =>
+                this.captureRealBackendIdeScreenshots(workspace.path!, snippets, outDir),
             });
             this.inaccessibleRoutes = captureRes.inaccessibleRoutes;
             const nonCaptured = this.uploadedMedia.filter(
@@ -360,6 +364,169 @@ export class DashboardPanelManager implements vscode.Disposable {
 
     this.activeRefreshPromise = run();
     return this.activeRefreshPromise;
+  }
+
+  private async captureRealBackendIdeScreenshots(
+    workspacePath: string,
+    snippets: BackendCodeSnippet[],
+    outDir: string,
+  ): Promise<ProjectMediaItem[]> {
+    if (process.platform !== 'darwin') {
+      return [];
+    }
+
+    const backendDir = path.join(outDir, 'project-media', 'backend');
+    await fs.mkdir(backendDir, { recursive: true });
+    const workspaceName = path.basename(workspacePath);
+    const items: ProjectMediaItem[] = [];
+
+    const findIdeWindowId = async (): Promise<number | null> => {
+      const swiftCode = `
+import CoreGraphics
+import Foundation
+let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] {
+  var fallbackId: Int? = nil
+  for w in list {
+    let owner = (w[kCGWindowOwnerName as String] as? String) ?? ""
+    let title = (w[kCGWindowName as String] as? String) ?? ""
+    let layer = (w[kCGWindowLayer as String] as? Int) ?? 1
+    let num = w[kCGWindowNumber as String] as? Int
+    if layer == 0 && (owner.contains("Antigravity") || owner.contains("Electron") || owner.contains("Code")) {
+      if fallbackId == nil { fallbackId = num }
+      if title.contains(${JSON.stringify(workspaceName)}) {
+        if let n = num { print(n); exit(0) }
+      }
+    }
+  }
+  if let f = fallbackId { print(f) }
+}`;
+      return new Promise<number | null>((resolve) => {
+        const proc = childProcess.spawn('/usr/bin/swift', ['-e', swiftCode], {
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        let out = '';
+        proc.stdout?.on('data', (c) => {
+          out += String(c);
+        });
+        const timer = setTimeout(() => {
+          try {
+            proc.kill();
+          } catch {
+            // ignore
+          }
+          resolve(null);
+        }, 4000);
+        proc.once('exit', () => {
+          clearTimeout(timer);
+          const id = Number(out.trim());
+          resolve(Number.isInteger(id) && id > 0 ? id : null);
+        });
+        proc.once('error', () => {
+          clearTimeout(timer);
+          resolve(null);
+        });
+      });
+    };
+
+    const checkScreenPermission = async (): Promise<boolean> => {
+      const swiftCheck = `import CoreGraphics; print(CGPreflightScreenCaptureAccess() ? "1" : "0")`;
+      return new Promise<boolean>((resolve) => {
+        const proc = childProcess.spawn('/usr/bin/swift', ['-e', swiftCheck], {
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        let out = '';
+        proc.stdout?.on('data', (c) => {
+          out += String(c);
+        });
+        const timer = setTimeout(() => {
+          try {
+            proc.kill();
+          } catch {
+            // ignore
+          }
+          resolve(true);
+        }, 3000);
+        proc.once('exit', () => {
+          clearTimeout(timer);
+          resolve(out.trim() === '1');
+        });
+        proc.once('error', () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      });
+    };
+
+    try {
+      const hasPermission = await checkScreenPermission();
+      if (!hasPermission) {
+        if (!this.screenPermissionPrompted) {
+          this.screenPermissionPrompted = true;
+          void vscode.window
+            .showInformationMessage(
+              'Dev2Share: To capture real IDE screenshots on macOS, add your IDE to System Settings → Privacy & Security → Screen & System Audio Recording (top list) and toggle it ON.',
+              'Open Screen Recording Settings',
+            )
+            .then((choice) => {
+              if (choice === 'Open Screen Recording Settings') {
+                void vscode.env.openExternal(
+                  vscode.Uri.parse('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'),
+                );
+              }
+            });
+        }
+        return [];
+      }
+
+      const windowId = await findIdeWindowId();
+      if (!windowId) return [];
+
+      for (let i = 0; i < Math.min(3, snippets.length); i += 1) {
+        const snip = snippets[i];
+        const absFile = path.resolve(workspacePath, snip.filePath);
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absFile));
+        await vscode.window.showTextDocument(doc, {
+          viewColumn: vscode.ViewColumn.One,
+          preserveFocus: false,
+          preview: true,
+        });
+        await new Promise((r) => setTimeout(r, 450));
+
+        const cleanName = snip.filePath.replace(/[\\/]+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '');
+        const outPath = path.join(backendDir, `ide-${i + 1}-${cleanName}.png`);
+        const ok = await new Promise<boolean>((resolve) => {
+          const cap = childProcess.spawn(
+            '/usr/sbin/screencapture',
+            ['-x', '-o', '-l', String(windowId), outPath],
+            { stdio: 'ignore' },
+          );
+          cap.once('exit', (code) => resolve(code === 0));
+          cap.once('error', () => resolve(false));
+        });
+        if (!ok) continue;
+        const stat = await fs.stat(outPath).catch(() => null);
+        if (!stat || stat.size < 5000) continue;
+
+        items.push({
+          id: crypto.createHash('sha1').update(`ide:${outPath}`).digest('hex').slice(0, 12),
+          name: `${snip.label}: ${path.basename(snip.filePath)}`,
+          kind: 'image',
+          source: 'uploaded',
+          filePath: outPath,
+          previewUri: '',
+          selected: true,
+          pageTitle: `${snip.label} — ${snip.filePath}`,
+          captureStatus: 'code-visual',
+        });
+      }
+    } catch (err) {
+      this.logger.warn('Real IDE backend screenshot capture skipped', err);
+    } finally {
+      this.panel?.reveal(vscode.ViewColumn.One, false);
+    }
+
+    return items;
   }
 
   private aggregateToMainProject(

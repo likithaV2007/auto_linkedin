@@ -420,6 +420,14 @@ export function ProjectAnalysisPage({
           </div>
         </div>
 
+        <div className="rounded-lg border border-border/70 bg-surface/60 px-3 py-2 text-[11px] text-muted">
+          <span className="font-medium text-fg">Screenshot Tip:</span> On{' '}
+          <span className="text-fg">macOS</span>, allow your IDE under{' '}
+          <span className="text-fg">System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording</span>{' '}
+          (the top list, not Audio Only) to capture real IDE screenshots. On{' '}
+          <span className="text-fg">Windows / Linux / Android</span>, browser and IDE captures work directly (enable USB debugging if capturing from an Android device).
+        </div>
+
         {media.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border bg-surface/40 p-8 text-center space-y-2">
             <ImageIcon className="h-6 w-6 text-muted mx-auto" />

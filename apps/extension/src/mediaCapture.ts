@@ -1723,6 +1723,10 @@ export async function autoCaptureProjectMediaDetailed(
     maxPages?: number;
     skipVideo?: boolean;
     onRequestInstallDependencies?: (packageManager: string) => Promise<boolean>;
+    captureBackendIdeScreenshots?: (
+      snippets: BackendCodeSnippet[],
+      outDir: string,
+    ) => Promise<ProjectMediaItem[]>;
   } = {},
 ): Promise<AutoCaptureDetailedResult> {
   const strategy = classifyMediaStrategy(options.projectType);
@@ -1834,9 +1838,19 @@ export async function autoCaptureProjectMediaDetailed(
       }
     }
 
-    // 2. Backend & Full-stack code visual strategy (syntax-highlighted non-sensitive code cards)
+    // 2. Backend & Full-stack code visual strategy: prefer real IDE window screenshot if available
     if (strategy === 'backend' || strategy === 'fullstack') {
-      const codeVisuals = await renderBackendCodeVisuals(workspacePath, outDir, options.onProgress);
+      let codeVisuals: ProjectMediaItem[] = [];
+      if (options.captureBackendIdeScreenshots) {
+        const snippets = await selectBackendCodeSnippets(workspacePath, 3);
+        if (snippets.length > 0) {
+          options.onProgress?.(68, 'Capturing real IDE screenshots of non-sensitive backend files...');
+          codeVisuals = await options.captureBackendIdeScreenshots(snippets, outDir).catch(() => []);
+        }
+      }
+      if (codeVisuals.length === 0) {
+        codeVisuals = await renderBackendCodeVisuals(workspacePath, outDir, options.onProgress);
+      }
       if (codeVisuals.length > 0) {
         // Keep screenshots selected first for fullstack if already captured, otherwise select backend code visuals
         const hasWebsiteImages = captured.some((m) => m.kind === 'image');
