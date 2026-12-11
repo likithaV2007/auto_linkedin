@@ -1313,15 +1313,46 @@ export class DashboardPanelManager implements vscode.Disposable {
     }
 
     if (!deliveredByBackend) {
+      try {
+        const fsRes = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(supportEmail)}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({
+            name: msg.userEmail || 'Dev2Share User',
+            email: msg.userEmail || supportEmail,
+            _subject: `[Dev2Share ${msg.category}] ${msg.subject}`,
+            category: msg.category,
+            message: `${msg.message}${
+              msg.includeDiagnostics
+                ? `\n\nProject: ${selected?.projectName ?? 'N/A'} (${selected?.projectType ?? 'N/A'}) | Dev2Share v${version} | ${process.platform} (${process.arch})`
+                : ''
+            }`,
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+        if (fsRes.ok) {
+          const fsData = (await fsRes.json()) as { success?: string | boolean };
+          deliveredByBackend = fsData.success === true || fsData.success === 'true';
+        }
+      } catch {
+        deliveredByBackend = false;
+      }
+    }
+
+    if (!deliveredByBackend) {
       const diagBlock = msg.includeDiagnostics
         ? `\n\n---\nProject: ${selected?.projectName ?? 'N/A'} (${selected?.projectType ?? 'N/A'})\nDev2Share: v${version}\nOS: ${process.platform} (${process.arch})`
         : '';
       const fromLine = msg.userEmail ? `Reply-To: ${msg.userEmail}\n\n` : '';
-      const mailtoUri =
-        `mailto:${encodeURIComponent(supportEmail)}` +
-        `?subject=${encodeURIComponent(`[Dev2Share ${msg.category}] ${msg.subject}`)}` +
+      const gmailComposeUrl =
+        `https://mail.google.com/mail/?view=cm&fs=1` +
+        `&to=${encodeURIComponent(supportEmail)}` +
+        `&su=${encodeURIComponent(`[Dev2Share ${msg.category}] ${msg.subject}`)}` +
         `&body=${encodeURIComponent(`${fromLine}${msg.message}${diagBlock}`)}`;
-      await vscode.env.openExternal(vscode.Uri.parse(mailtoUri));
+      await vscode.env.openExternal(vscode.Uri.parse(gmailComposeUrl));
     }
 
     const ticket: SupportTicketRecord = {

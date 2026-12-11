@@ -1203,44 +1203,209 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+const CODE_KEYWORDS = new Set([
+  'import', 'from', 'export', 'async', 'await', 'return', 'const', 'let', 'var',
+  'function', 'class', 'interface', 'type', 'public', 'private', 'readonly', 'if',
+  'else', 'elif', 'for', 'while', 'try', 'except', 'catch', 'finally', 'pass',
+  'def', 'as', 'struct', 'func', 'package', 'using', 'namespace', 'new', 'raise',
+  'throw', 'with', 'in', 'not', 'and', 'or', 'True', 'False', 'None', 'true',
+  'false', 'null', 'undefined', 'void',
+]);
+
 function highlightCodeLine(line: string): string {
-  const esc = escapeHtml(line);
-  return esc
-    .replace(
-      /\b(import|from|export|async|await|return|const|let|var|function|class|interface|type|public|private|readonly|if|else|for|while|try|catch|def|return|from|as|struct|func|package|using|namespace|new)\b/g,
-      '<span style="color:#c084fc;">$1</span>',
-    )
-    .replace(/(&quot;[^&]*&quot;|&#39;[^&]*&#39;|'[^']*')/g, '<span style="color:#34d399;">$1</span>')
-    .replace(/(\/\/.*$|#.*$)/g, '<span style="color:#64748b;font-style:italic;">$1</span>');
+  // Single-pass tokenizer over raw source text so HTML tags are never re-matched
+  const tokenRe = /(\/\/.*$|#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b[A-Za-z_][A-Za-z0-9_]*\b|\b\d+(?:\.\d+)?\b)/g;
+  let out = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRe.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      out += escapeHtml(line.slice(lastIndex, match.index));
+    }
+    const tok = match[0];
+    const esc = escapeHtml(tok);
+    if (tok.startsWith('//') || tok.startsWith('#')) {
+      out += `<span style="color:#6a9955;font-style:italic;">${esc}</span>`;
+    } else if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith('`')) {
+      out += `<span style="color:#ce9178;">${esc}</span>`;
+    } else if (/^\d/.test(tok)) {
+      out += `<span style="color:#b5cea8;">${esc}</span>`;
+    } else if (CODE_KEYWORDS.has(tok)) {
+      out += `<span style="color:#c586c0;">${esc}</span>`;
+    } else if (/^[A-Z][A-Za-z0-9_]*$/.test(tok)) {
+      out += `<span style="color:#4ec9b0;">${esc}</span>`;
+    } else {
+      const nextChar = line[match.index + tok.length];
+      if (nextChar === '(') {
+        out += `<span style="color:#dcdcaa;">${esc}</span>`;
+      } else {
+        out += `<span style="color:#9cdcfe;">${esc}</span>`;
+      }
+    }
+    lastIndex = match.index + tok.length;
+  }
+  if (lastIndex < line.length) {
+    out += escapeHtml(line.slice(lastIndex));
+  }
+  return out;
 }
 
-function buildCodeCardHtml(snippet: BackendCodeSnippet, projectName: string): string {
+interface ExplorerEntry {
+  name: string;
+  isDir: boolean;
+}
+
+async function collectSafeExplorerEntries(workspacePath: string): Promise<ExplorerEntry[]> {
+  try {
+    const entries = await fs.readdir(workspacePath, { withFileTypes: true });
+    const filtered = entries
+      .filter((e) => {
+        const lower = e.name.toLowerCase();
+        if (lower.startsWith('.env') || lower === '.git' || lower === 'node_modules' || lower === 'venv' || lower === '.venv' || lower === '__pycache__' || lower === 'dist' || lower === 'build') {
+          return false;
+        }
+        if (/(?:secret|credential|key\.properties|id_rsa|\.pem$|\.p12$)/i.test(lower)) {
+          return false;
+        }
+        return true;
+      })
+      .map((e) => ({ name: e.name, isDir: e.isDirectory() }))
+      .sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
+    return filtered.slice(0, 14);
+  } catch {
+    return [];
+  }
+}
+
+function detectLanguageLabel(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.py') return 'Python';
+  if (ext === '.ts' || ext === '.tsx') return 'TypeScript';
+  if (ext === '.js' || ext === '.jsx') return 'JavaScript';
+  if (ext === '.go') return 'Go';
+  if (ext === '.rs') return 'Rust';
+  if (ext === '.java') return 'Java';
+  if (ext === '.cs') return 'C#';
+  if (ext === '.php') return 'PHP';
+  return 'Source';
+}
+
+function buildCodeCardHtml(
+  snippet: BackendCodeSnippet,
+  projectName: string,
+  explorerEntries: ExplorerEntry[],
+  allSnippets: BackendCodeSnippet[],
+): string {
+  const activeBase = path.basename(snippet.filePath);
+  const parts = snippet.filePath.split(/[\\/]/).filter(Boolean);
+  const breadcrumb = parts.join(' &nbsp;&rsaquo;&nbsp; ');
+  const langLabel = detectLanguageLabel(snippet.filePath);
+
   const numberedLines = snippet.code
     .split('\n')
+    .slice(0, 22)
     .map(
       (line, idx) =>
-        `<div style="display:flex;gap:16px;"><span style="color:#475569;user-select:none;min-width:26px;text-align:right;">${idx + 1}</span><span style="color:#e2e8f0;white-space:pre;">${highlightCodeLine(line)}</span></div>`,
+        `<div style="display:flex;gap:18px;line-height:1.52;"><span style="color:#6e7681;user-select:none;min-width:26px;text-align:right;font-size:12px;">${idx + 1}</span><span style="color:#d4d4d4;white-space:pre;">${highlightCodeLine(line)}</span></div>`,
     )
+    .join('');
+
+  const treeRows = (explorerEntries.length > 0
+    ? explorerEntries
+    : allSnippets.map((s) => ({ name: path.basename(s.filePath), isDir: false }))
+  )
+    .map((entry) => {
+      const isSelected = !entry.isDir && entry.name === activeBase;
+      const icon = entry.isDir
+        ? '<span style="color:#90a4ae;font-size:11px;">&#9656;</span>'
+        : '<span style="color:#519aba;font-size:11px;">&#9679;</span>';
+      return `<div style="display:flex;align-items:center;gap:7px;padding:3px 12px 3px 18px;font-size:12px;${isSelected ? 'background:#37373d;color:#ffffff;font-weight:500;' : 'color:#cccccc;'}">${icon}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(entry.name)}</span></div>`;
+    })
+    .join('');
+
+  const tabBar = allSnippets
+    .map((s) => {
+      const name = path.basename(s.filePath);
+      const isActive = s.filePath === snippet.filePath;
+      return `<div style="display:flex;align-items:center;gap:6px;padding:0 14px;height:34px;font-size:12px;border-right:1px solid #252526;${isActive ? 'background:#1e1e1e;color:#ffffff;border-top:2px solid #007acc;' : 'background:#2d2d2d;color:#969696;'}"><span style="color:#519aba;font-size:10px;">&#9679;</span><span>${escapeHtml(name)}</span></div>`;
+    })
     .join('');
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8" /><title>${escapeHtml(snippet.filePath)}</title></head>
-<body style="margin:0;width:1280px;height:720px;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at top left,#1e1b4b,#0b0d14 65%);color:#e5e7eb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
-  <div style="width:1100px;background:#111827;border:1px solid #334155;border-radius:16px;overflow:hidden;box-shadow:0 28px 70px rgba(0,0,0,0.6);">
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 20px;background:#1e293b;border-bottom:1px solid #334155;">
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span style="width:11px;height:11px;border-radius:50%;background:#ef4444;display:inline-block;"></span>
-        <span style="width:11px;height:11px;border-radius:50%;background:#f59e0b;display:inline-block;"></span>
-        <span style="width:11px;height:11px;border-radius:50%;background:#10b981;display:inline-block;"></span>
-        <span style="margin-left:10px;font-size:13px;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;">${escapeHtml(snippet.filePath)}</span>
+<body style="margin:0;width:1280px;height:720px;display:flex;flex-direction:column;background:#1e1e1e;color:#cccccc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;overflow:hidden;">
+  <!-- Top IDE Title Bar -->
+  <div style="height:32px;background:#181818;border-bottom:1px solid #2b2b2b;display:flex;align-items:center;justify-content:space-between;padding:0 14px;flex-shrink:0;">
+    <div style="display:flex;align-items:center;gap:7px;">
+      <span style="width:11px;height:11px;border-radius:50%;background:#ff5f56;display:inline-block;"></span>
+      <span style="width:11px;height:11px;border-radius:50%;background:#ffbd2e;display:inline-block;"></span>
+      <span style="width:11px;height:11px;border-radius:50%;background:#27c93f;display:inline-block;"></span>
+    </div>
+    <div style="font-size:12px;color:#b8b8b8;">${escapeHtml(projectName)} &mdash; ${escapeHtml(activeBase)}</div>
+    <div style="font-size:11px;color:#6b7280;">Dev2Share Capture</div>
+  </div>
+
+  <!-- Main Workspace Area -->
+  <div style="flex:1;display:flex;min-height:0;overflow:hidden;">
+    <!-- Activity Bar -->
+    <div style="width:44px;background:#181818;border-right:1px solid #2b2b2b;display:flex;flex-direction:column;align-items:center;padding-top:12px;gap:18px;flex-shrink:0;color:#858585;font-size:15px;">
+      <div style="color:#ffffff;border-left:2px solid #ffffff;width:100%;text-align:center;padding:2px 0;">&#128193;</div>
+      <div>&#128269;</div>
+      <div>&#9095;</div>
+      <div>&#9654;</div>
+    </div>
+
+    <!-- Explorer Sidebar -->
+    <div style="width:225px;background:#252526;border-right:1px solid #2b2b2b;display:flex;flex-direction:column;flex-shrink:0;overflow:hidden;">
+      <div style="padding:8px 14px;font-size:11px;letter-spacing:0.06em;color:#bbbbbb;font-weight:600;">EXPLORER</div>
+      <div style="padding:4px 10px;font-size:11px;font-weight:700;color:#cccccc;display:flex;align-items:center;gap:6px;background:#2a2d2e;">
+        <span>&#9662;</span><span style="text-transform:uppercase;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(projectName)}</span>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span style="font-size:11px;color:#38bdf8;background:rgba(56,189,248,0.15);border:1px solid rgba(56,189,248,0.35);padding:3px 10px;border-radius:999px;">${escapeHtml(snippet.label)}</span>
-        <span style="font-size:11px;color:#c4b5fd;background:rgba(139,92,246,0.18);padding:3px 10px;border-radius:999px;">${escapeHtml(projectName)}</span>
+      <div style="padding-top:4px;overflow:hidden;">${treeRows}</div>
+    </div>
+
+    <!-- Editor + Integrated Terminal -->
+    <div style="flex:1;display:flex;flex-direction:column;min-width:0;background:#1e1e1e;">
+      <!-- Tabs -->
+      <div style="height:35px;background:#252526;display:flex;align-items:center;border-bottom:1px solid #2b2b2b;flex-shrink:0;">
+        ${tabBar}
+      </div>
+      <!-- Breadcrumb -->
+      <div style="height:24px;padding:0 16px;display:flex;align-items:center;font-size:11.5px;color:#9e9e9e;background:#1e1e1e;border-bottom:1px solid #252526;flex-shrink:0;">
+        ${breadcrumb}
+      </div>
+      <!-- Code View -->
+      <div style="flex:1;padding:12px 18px;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12.8px;overflow:hidden;">
+        ${numberedLines}
+      </div>
+      <!-- Integrated Terminal Panel -->
+      <div style="height:128px;background:#181818;border-top:1px solid #2b2b2b;display:flex;flex-direction:column;flex-shrink:0;">
+        <div style="display:flex;align-items:center;gap:18px;padding:6px 16px;font-size:11px;color:#858585;border-bottom:1px solid #252526;">
+          <span>PROBLEMS</span><span>OUTPUT</span><span>DEBUG CONSOLE</span>
+          <span style="color:#ffffff;border-bottom:1px solid #007acc;padding-bottom:3px;">TERMINAL</span>
+          <span>PORTS</span>
+        </div>
+        <div style="padding:10px 16px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#cccccc;">
+          <span>dev@workspace ${escapeHtml(projectName)} % </span><span style="display:inline-block;width:7px;height:14px;background:#cccccc;vertical-align:middle;"></span>
+        </div>
       </div>
     </div>
-    <div style="padding:20px 24px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13.5px;line-height:1.62;overflow:hidden;">${numberedLines}</div>
+  </div>
+
+  <!-- Bottom Status Bar -->
+  <div style="height:22px;background:#181818;border-top:1px solid #2b2b2b;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:11px;color:#9e9e9e;flex-shrink:0;">
+    <div style="display:flex;align-items:center;gap:14px;">
+      <span>&#9095; main</span>
+      <span>&#8855; 0 &nbsp;&#9888; 0</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:14px;">
+      <span>Ln 1, Col 1</span>
+      <span>Spaces: 4</span>
+      <span>UTF-8</span>
+      <span>${escapeHtml(langLabel)}</span>
+    </div>
   </div>
 </body>
 </html>`;
@@ -1254,12 +1419,13 @@ export async function renderBackendCodeVisuals(
   const snippets = await selectBackendCodeSnippets(workspacePath, 3);
   if (snippets.length === 0) return [];
 
+  const explorerEntries = await collectSafeExplorerEntries(workspacePath);
   const backendDir = path.join(outDir, 'project-media', 'backend');
   await fs.mkdir(backendDir, { recursive: true });
   const projectName = path.basename(workspacePath);
   const items: ProjectMediaItem[] = [];
 
-  onProgress?.(68, 'Rendering syntax-highlighted backend code visuals...');
+  onProgress?.(68, 'Rendering IDE-style backend code screenshots...');
 
   const browserPath = findBrowserExecutable();
   if (browserPath && typeof WebSocket !== 'undefined') {
@@ -1268,7 +1434,7 @@ export async function renderBackendCodeVisuals(
       const idx = Number((req.url ?? '/0').replace(/\D+/g, '')) || 0;
       const snip = snippets[Math.min(idx, snippets.length - 1)];
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(buildCodeCardHtml(snip, projectName));
+      res.end(buildCodeCardHtml(snip, projectName, explorerEntries, snippets));
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
     const addr = server.address();
