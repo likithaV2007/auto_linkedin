@@ -34,11 +34,13 @@ interface ProjectAnalysisPageProps {
   projectName: string;
   developedBy: string;
   teamCrew: string;
+  appLink: string;
   brainstorm: string;
   isGeneratingPost?: boolean;
   onChangeProjectName: (value: string) => void;
   onChangeDevelopedBy: (value: string) => void;
   onChangeTeamCrew: (value: string) => void;
+  onChangeAppLink: (value: string) => void;
   onChangeBrainstorm: (value: string) => void;
   onSelectProject: (projectId: string) => void;
   onSaveDetails: () => void;
@@ -61,11 +63,13 @@ export function ProjectAnalysisPage({
   projectName,
   developedBy,
   teamCrew,
+  appLink,
   brainstorm,
   isGeneratingPost = false,
   onChangeProjectName,
   onChangeDevelopedBy,
   onChangeTeamCrew,
+  onChangeAppLink,
   onChangeBrainstorm,
   onSelectProject,
   onSaveDetails,
@@ -214,6 +218,30 @@ export function ProjectAnalysisPage({
                     </span>
                   )}
                 </div>
+                {['flutter', 'dart', 'mobile-app', 'react-native', 'android', 'ios'].includes(
+                  selectedProject.projectType.toLowerCase(),
+                ) && (
+                  <div className="py-1.5 border-b border-border/50 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-muted">App Store / Play Store Link</span>
+                      <button
+                        type="button"
+                        onClick={onSaveDetails}
+                        className="text-[10px] font-medium text-purpleSoft hover:underline"
+                      >
+                        Save Link
+                      </button>
+                    </div>
+                    <input
+                      type="url"
+                      value={appLink}
+                      onChange={(e) => onChangeAppLink(e.target.value)}
+                      onBlur={onSaveDetails}
+                      placeholder="https://play.google.com/store/apps/details?id=... or App Store URL"
+                      className="w-full rounded-lg border border-border focus:border-purple/60 bg-surface px-2.5 py-1.5 text-xs text-fg placeholder:text-muted/70 focus:outline-none"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 pt-1">

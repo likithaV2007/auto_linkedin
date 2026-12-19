@@ -51,16 +51,113 @@ function findBrowserExecutable(): string | null {
   return candidates.find((p) => existsSync(p)) ?? null;
 }
 
-async function probeRunningDevServer(): Promise<string | null> {
+async function getListeningPortCwd(port: number): Promise<string | null> {
+  if (process.platform === 'win32') return null;
+  return new Promise<string | null>((resolve) => {
+    const proc = childProcess.spawn('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    let pidOut = '';
+    proc.stdout?.on('data', (c) => {
+      pidOut += String(c);
+    });
+    const timer = setTimeout(() => {
+      try {
+        proc.kill();
+      } catch {
+        // ignore
+      }
+      resolve(null);
+    }, 600);
+    proc.once('exit', () => {
+      clearTimeout(timer);
+      const pid = pidOut.trim().split(/\s+/)[0];
+      if (!pid || !/^\d+$/.test(pid)) {
+        resolve(null);
+        return;
+      }
+      const cwdProc = childProcess.spawn('lsof', ['-p', pid, '-a', '-d', 'cwd', '-Fn'], {
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      let cwdOut = '';
+      cwdProc.stdout?.on('data', (c) => {
+        cwdOut += String(c);
+      });
+      const cwdTimer = setTimeout(() => {
+        try {
+          cwdProc.kill();
+        } catch {
+          // ignore
+        }
+        resolve(null);
+      }, 600);
+      cwdProc.once('exit', () => {
+        clearTimeout(cwdTimer);
+        const line = cwdOut.split(/\r?\n/).find((l) => l.startsWith('n'));
+        resolve(line ? line.slice(1).trim() : null);
+      });
+      cwdProc.once('error', () => {
+        clearTimeout(cwdTimer);
+        resolve(null);
+      });
+    });
+    proc.once('error', () => {
+      clearTimeout(timer);
+      resolve(null);
+    });
+  });
+}
+
+async function readLocalIndexTitle(websiteRoot: string): Promise<string | null> {
+  for (const rel of ['index.html', path.join('dist', 'index.html'), path.join('public', 'index.html')]) {
+    const full = path.join(websiteRoot, rel);
+    if (!existsSync(full)) continue;
+    try {
+      const html = await fs.readFile(full, 'utf8');
+      const m = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+      if (m?.[1]?.trim()) return m[1].trim().toLowerCase();
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+async function probeRunningDevServer(workspacePath: string, websiteRoot: string): Promise<string | null> {
+  const resolvedWorkspace = path.resolve(workspacePath);
+  const localTitle = await readLocalIndexTitle(websiteRoot);
+
   for (const host of ['127.0.0.1', 'localhost']) {
     for (const port of COMMON_DEV_PORTS) {
       const url = `http://${host}:${port}/`;
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 250);
+        const timer = setTimeout(() => controller.abort(), 300);
         const res = await fetch(url, { signal: controller.signal });
         clearTimeout(timer);
-        if (res.ok) return url;
+        if (!res.ok) continue;
+
+        const cwd = await getListeningPortCwd(port);
+        if (cwd) {
+          const resolvedCwd = path.resolve(cwd);
+          const belongs =
+            resolvedCwd === resolvedWorkspace ||
+            resolvedCwd.startsWith(resolvedWorkspace + path.sep);
+          if (!belongs) {
+            continue;
+          }
+          return url;
+        }
+
+        if (localTitle) {
+          const body = await res.text();
+          const m = body.match(/<title[^>]*>([^<]+)<\/title>/i);
+          const remoteTitle = m?.[1]?.trim().toLowerCase() ?? '';
+          if (remoteTitle && remoteTitle !== localTitle && !remoteTitle.includes(localTitle) && !localTitle.includes(remoteTitle)) {
+            continue;
+          }
+        }
+        return url;
       } catch {
         // not running
       }
@@ -586,6 +683,71 @@ async function captureWebUrl(
       return name;
     };
 
+    const normalizeUrlKey = (rawUrl: string): string => {
+      try {
+        const parsed = new URL(rawUrl);
+        return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '') || '/'}${parsed.search}`;
+      } catch {
+        return rawUrl.replace(/\/+$/, '');
+      }
+    };
+    const hashBase64 = (b64: string): string =>
+      crypto.createHash('sha1').update(b64).digest('hex');
+
+    // Capture initial landing/welcome screen first
+    const heroShot = await cdp.send<{ data: string }>('Page.captureScreenshot', {
+      format: 'png',
+      captureBeyondViewport: false,
+    });
+    const initialTitleRes = await cdp.send<{ result?: { value?: string } }>('Runtime.evaluate', {
+      returnByValue: true,
+      expression: `document.title || 'Home Page'`,
+    });
+    const initialTitle = initialTitleRes.result?.value || 'Home Page';
+    const heroPath = path.join(outDir, makeSafeName('Home Page', 'Home Page'));
+    await fs.writeFile(heroPath, Buffer.from(heroShot.data, 'base64'));
+    screenshotPaths.push(heroPath);
+    capturedPages.push({ filePath: heroPath, pageUrl: url, pageTitle: initialTitle });
+    videoFrames.push(heroShot.data);
+
+    const seenFinalUrls = new Set<string>([normalizeUrlKey(url)]);
+    const seenShotHashes = new Set<string>([hashBase64(heroShot.data)]);
+
+    // If the site has an intro gate button ("Start the Journey", "Enter", "Explore", etc.), click it to unlock the rest of the site
+    const introClicked = await cdp.send<{ result?: { value?: boolean } }>('Runtime.evaluate', {
+      returnByValue: true,
+      expression: `(() => {
+        const ctaRe = /^(?:start(?:\\s+the)?\\s+journey|enter(?:\\s+site)?|explore|get\\s+started|begin|continue|launch|skip\\s+intro)$/i;
+        const els = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+        for (const el of els) {
+          const text = (el.textContent || '').replace(/\\s+/g, ' ').trim();
+          if (!ctaRe.test(text)) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            el.click();
+            return true;
+          }
+        }
+        return false;
+      })()`,
+    });
+    if (introClicked.result?.value) {
+      await new Promise((r) => setTimeout(r, 1400));
+      const postIntroShot = await cdp.send<{ data: string }>('Page.captureScreenshot', {
+        format: 'png',
+        captureBeyondViewport: false,
+      });
+      const postHash = hashBase64(postIntroShot.data);
+      if (!seenShotHashes.has(postHash)) {
+        seenShotHashes.add(postHash);
+        const mainPath = path.join(outDir, makeSafeName('Main View', 'Main View'));
+        await fs.writeFile(mainPath, Buffer.from(postIntroShot.data, 'base64'));
+        screenshotPaths.push(mainPath);
+        capturedPages.push({ filePath: mainPath, pageUrl: url, pageTitle: `${initialTitle} — Main` });
+        videoFrames.push(postIntroShot.data);
+      }
+    }
+
     const AUTH_OR_RESTRICTED_RE = /\/(?:login|signin|sign-in|signup|register|admin|oauth|callback|logout|reset-password)\b/i;
 
     // 1. Discover initial page title/tab name, same-origin routes, and SPA nav/tab buttons
@@ -662,30 +824,7 @@ async function captureWebUrl(
       routeLinks.push({ url: `${baseOrigin}${normalizedPath}`, label });
     }
 
-    // 2. Capture landing/home page (full-page when scrollable)
-    const normalizeUrlKey = (rawUrl: string): string => {
-      try {
-        const parsed = new URL(rawUrl);
-        return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '') || '/'}${parsed.search}`;
-      } catch {
-        return rawUrl.replace(/\/+$/, '');
-      }
-    };
-    const hashBase64 = (b64: string): string =>
-      crypto.createHash('sha1').update(b64).digest('hex');
-
-    const heroShot = await cdp.send<{ data: string }>('Page.captureScreenshot', {
-      format: 'png',
-      captureBeyondViewport: false,
-    });
-    const heroPath = path.join(outDir, makeSafeName(routeLinks.length > 0 ? 'Home Page' : firstLabel, 'Home Page'));
-    await fs.writeFile(heroPath, Buffer.from(heroShot.data, 'base64'));
-    screenshotPaths.push(heroPath);
-    capturedPages.push({ filePath: heroPath, pageUrl: url, pageTitle: firstTitle });
-    videoFrames.push(heroShot.data);
-
-    const seenFinalUrls = new Set<string>([normalizeUrlKey(url)]);
-    const seenShotHashes = new Set<string>([hashBase64(heroShot.data)]);
+    // 2. Capture route pages (landing/welcome page already captured above)
 
     if (routeLinks.length > 0) {
       for (let i = 0; i < routeLinks.length && screenshotPaths.length < MAX_SCREENSHOTS; i++) {
@@ -788,8 +927,8 @@ async function captureWebUrl(
       }
     }
 
-    // If still only 1 page (single-page / portfolio site), capture distinct sections + mobile view
-    if (screenshotPaths.length === 1) {
+    // If still only welcome/main view (single-page / portfolio site), capture distinct sections + mobile view
+    if (screenshotPaths.length <= 2) {
       const sectionMeta = await cdp.send<{
         result?: { value?: Array<{ label: string; top: number }> };
       }>('Runtime.evaluate', {
@@ -1866,7 +2005,7 @@ async function startTemporaryWebsiteDevServer(
         // still booting
       }
     }
-    const probed = await probeRunningDevServer();
+    const probed = await probeRunningDevServer(workspacePath, targetDir);
     if (probed) {
       return { url: probed, close: killTree };
     }
@@ -1935,7 +2074,9 @@ export async function autoCaptureProjectMediaDetailed(
         existsSync(path.join(workspacePath, 'dist', 'webview', 'index.js'));
 
       const runningUrl =
-        isExtensionProj || options.skipProbeRunningDevServer ? null : await probeRunningDevServer();
+        isExtensionProj || options.skipProbeRunningDevServer
+          ? null
+          : await probeRunningDevServer(workspacePath, websiteRoot);
       let targetUrl = runningUrl;
       if (!targetUrl && isExtensionProj) {
         staticServer = await startStaticPreviewServer(websiteRoot);
@@ -2009,7 +2150,7 @@ export async function autoCaptureProjectMediaDetailed(
       }
     }
 
-    // 2. Backend & Full-stack code visual strategy: prefer real IDE window screenshot if available
+    // 2. Backend & Full-stack code visual strategy: ONLY real IDE screenshots, never synthetic/created cards
     if (strategy === 'backend' || strategy === 'fullstack') {
       let codeVisuals: ProjectMediaItem[] = [];
       if (options.captureBackendIdeScreenshots) {
@@ -2018,9 +2159,11 @@ export async function autoCaptureProjectMediaDetailed(
           options.onProgress?.(68, 'Capturing real IDE screenshots of non-sensitive backend files...');
           codeVisuals = await options.captureBackendIdeScreenshots(snippets, outDir).catch(() => []);
         }
-      }
-      if (codeVisuals.length === 0) {
-        codeVisuals = await renderBackendCodeVisuals(workspacePath, outDir, options.onProgress);
+        if (codeVisuals.length === 0) {
+          warnings.push(
+            'Real IDE screenshot was not captured. Enable Screen & System Audio Recording permission for your IDE in System Settings to capture real backend screenshots.',
+          );
+        }
       }
       if (codeVisuals.length > 0) {
         // Keep screenshots selected first for fullstack if already captured, otherwise select backend code visuals
@@ -2031,8 +2174,6 @@ export async function autoCaptureProjectMediaDetailed(
             selected: !hasWebsiteImages,
           });
         }
-      } else if (strategy === 'backend') {
-        warnings.push('No non-sensitive representative backend code files were found for visual capture.');
       }
     }
   } finally {

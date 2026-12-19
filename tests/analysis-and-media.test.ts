@@ -231,7 +231,7 @@ describe('Website Discovery & Media Strategy Classification', () => {
       expect(websiteShots.some((i) => i.pageTitle === 'CareerPilot Portal')).toBe(true);
     }
     const codeVisuals = res.items.filter((i) => i.captureStatus === 'code-visual');
-    expect(codeVisuals.length).toBeGreaterThan(0);
+    expect(codeVisuals).toHaveLength(0);
   });
 
   it('classifies all supported tech stacks (web, mobile, backend, CLI, extension, fullstack)', () => {

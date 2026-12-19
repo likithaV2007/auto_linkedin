@@ -221,6 +221,7 @@ export function validateWebviewMessage(raw: unknown): ValidationResult<WebviewTo
           projectName: typeof record.projectName === 'string' ? record.projectName : undefined,
           developedBy: record.developedBy,
           teamCrew: typeof record.teamCrew === 'string' ? record.teamCrew : undefined,
+          appLink: typeof record.appLink === 'string' ? record.appLink : undefined,
           brainstorm: record.brainstorm,
         },
       };

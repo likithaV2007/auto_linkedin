@@ -767,6 +767,9 @@ if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: An
           if (msg.teamCrew !== undefined) {
             target.teamCrew = msg.teamCrew;
           }
+          if (msg.appLink !== undefined) {
+            target.appLink = msg.appLink.trim() || undefined;
+          }
           target.brainstorm = msg.brainstorm;
           const selectedProject = this.getSelectedProject();
           if (selectedProject) {
@@ -1375,6 +1378,7 @@ if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: An
           problemStatement: aiSucceeded ? this.aiAnalysis?.problemSolved : undefined,
           developedBy: selected.developedBy,
           teamCrew: selected.teamCrew,
+          appLink: selected.appLink,
           attachedMediaSummary,
           targetAudience: extra.targetAudience,
           mode,

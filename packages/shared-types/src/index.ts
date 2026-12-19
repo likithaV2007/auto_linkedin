@@ -95,6 +95,7 @@ export interface ProjectManifest {
   readmeSummary: string;
   developedBy?: string;
   teamCrew?: string;
+  appLink?: string;
   brainstorm?: string;
   media?: ProjectMediaItem[];
   gitBranch: string | null;
@@ -392,6 +393,7 @@ export interface PostGenerationOptions {
   includeEmojis: boolean;
   technicalDetail: 'low' | 'medium' | 'high';
   githubUrl?: string;
+  appLink?: string;
   customDescription?: string;
   problemStatement?: string;
   developedBy?: string;
@@ -584,7 +586,7 @@ export type WebviewToExtensionMessage =
   | { type: 'webview:navigate'; section: NavSectionId }
   | { type: 'webview:refresh' }
   | { type: 'webview:selectProject'; projectId: string }
-  | { type: 'webview:updateProjectDetails'; projectId: string; projectName?: string; developedBy: string; teamCrew?: string; brainstorm: string }
+  | { type: 'webview:updateProjectDetails'; projectId: string; projectName?: string; developedBy: string; teamCrew?: string; appLink?: string; brainstorm: string }
   | { type: 'webview:pickMedia'; kind: 'image' | 'video' }
   | { type: 'webview:toggleMedia'; mediaId: string }
   | { type: 'webview:reorderMedia'; mediaId: string; direction: 'up' | 'down' }

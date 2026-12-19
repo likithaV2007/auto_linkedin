@@ -36,6 +36,7 @@ export function App(): React.ReactElement {
   const [projectName, setProjectName] = useState<string>('');
   const [developedBy, setDevelopedBy] = useState<string>('');
   const [teamCrew, setTeamCrew] = useState<string>('');
+  const [appLink, setAppLink] = useState<string>('');
   const [brainstorm, setBrainstorm] = useState<string>('');
   const [isGeneratingPost, setIsGeneratingPost] = useState<boolean>(false);
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
@@ -61,11 +62,13 @@ export function App(): React.ReactElement {
           setProjectName(proj.projectName ?? '');
           setDevelopedBy(proj.developedBy ?? '');
           setTeamCrew(proj.teamCrew ?? '');
+          setAppLink(proj.appLink ?? '');
           setBrainstorm(proj.brainstorm ?? proj.readmeSummary ?? proj.description ?? '');
         } else {
           setProjectName('');
           setDevelopedBy('');
           setTeamCrew('');
+          setAppLink('');
           setBrainstorm('');
         }
         if (msg.payload.postDrafts.length > 0) {
@@ -187,6 +190,7 @@ export function App(): React.ReactElement {
       projectName,
       developedBy,
       teamCrew,
+      appLink,
       brainstorm,
     });
   };
@@ -328,11 +332,13 @@ export function App(): React.ReactElement {
               projectName={projectName}
               developedBy={developedBy}
               teamCrew={teamCrew}
+              appLink={appLink}
               brainstorm={brainstorm}
               isGeneratingPost={isGeneratingPost}
               onChangeProjectName={setProjectName}
               onChangeDevelopedBy={setDevelopedBy}
               onChangeTeamCrew={setTeamCrew}
+              onChangeAppLink={setAppLink}
               onChangeBrainstorm={setBrainstorm}
               onSelectProject={(projectId) => vscode.postMessage({ type: 'webview:selectProject', projectId })}
               onSaveDetails={saveProjectDetails}

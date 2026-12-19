@@ -1030,6 +1030,9 @@ export class PostGenerationService {
           ? project.gitRemote
           : null;
 
+    const rawAppLink = (options.appLink ?? project.appLink ?? '').trim();
+    const validAppUrl = /^https?:\/\/\S+$/i.test(rawAppLink) ? rawAppLink : null;
+
     const hashtags = options.includeHashtags
       ? this.hashtagGen.generate(technologies, frameworks, TARGET_MAX_HASHTAGS, project.projectType)
       : [];
@@ -1046,6 +1049,7 @@ export class PostGenerationService {
       ...(targetLength.minWords >= 150 ? ['', statusLine] : []),
       ...(options.length === 'long' ? ['', closingStatement] : []),
       ...(options.attachedMediaSummary ? ['', options.attachedMediaSummary] : []),
+      ...(validAppUrl ? ['', `App Link: ${validAppUrl}`] : []),
       ...(validGithubUrl ? ['', `Source: ${validGithubUrl}`] : []),
       '',
       callToAction,
