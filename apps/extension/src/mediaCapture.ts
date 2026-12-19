@@ -490,7 +490,10 @@ async function captureWebUrl(
     browserPath,
     [
       '--headless=new',
-      '--disable-gpu',
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-webgl',
+      '--ignore-gpu-blocklist',
       '--no-sandbox',
       '--remote-debugging-port=0',
       '--window-size=1440,900',
@@ -537,7 +540,21 @@ async function captureWebUrl(
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Page.navigate', { url });
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 1800));
+    // Wait briefly for splash/preloaders, fonts, and entrance animations to settle
+    await cdp.send('Runtime.evaluate', {
+      awaitPromise: true,
+      expression: `(async () => {
+        try { await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1200))]); } catch {}
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const deadline = Date.now() + 1800;
+        while (Date.now() < deadline) {
+          const textLen = (document.body?.innerText || '').trim().length;
+          if (textLen > 20) break;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      })()`,
+    });
 
     const loadCheck = await cdp.send<{ result?: { value?: boolean } }>('Runtime.evaluate', {
       returnByValue: true,
@@ -646,15 +663,29 @@ async function captureWebUrl(
     }
 
     // 2. Capture landing/home page (full-page when scrollable)
+    const normalizeUrlKey = (rawUrl: string): string => {
+      try {
+        const parsed = new URL(rawUrl);
+        return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '') || '/'}${parsed.search}`;
+      } catch {
+        return rawUrl.replace(/\/+$/, '');
+      }
+    };
+    const hashBase64 = (b64: string): string =>
+      crypto.createHash('sha1').update(b64).digest('hex');
+
     const heroShot = await cdp.send<{ data: string }>('Page.captureScreenshot', {
       format: 'png',
-      captureBeyondViewport: true,
+      captureBeyondViewport: false,
     });
     const heroPath = path.join(outDir, makeSafeName(routeLinks.length > 0 ? 'Home Page' : firstLabel, 'Home Page'));
     await fs.writeFile(heroPath, Buffer.from(heroShot.data, 'base64'));
     screenshotPaths.push(heroPath);
     capturedPages.push({ filePath: heroPath, pageUrl: url, pageTitle: firstTitle });
     videoFrames.push(heroShot.data);
+
+    const seenFinalUrls = new Set<string>([normalizeUrlKey(url)]);
+    const seenShotHashes = new Set<string>([hashBase64(heroShot.data)]);
 
     if (routeLinks.length > 0) {
       for (let i = 0; i < routeLinks.length && screenshotPaths.length < MAX_SCREENSHOTS; i++) {
@@ -701,16 +732,28 @@ async function captureWebUrl(
           inaccessibleRoutes.push({ route: route.url, reason: 'Route returned 404/error or blocked state' });
           continue;
         }
+        const finalUrl = routeStatus.result?.value?.finalUrl || route.url;
+        const finalUrlKey = normalizeUrlKey(finalUrl);
+        if (seenFinalUrls.has(finalUrlKey)) {
+          inaccessibleRoutes.push({ route: route.url, reason: `Redirected to already-captured page (${finalUrl})` });
+          continue;
+        }
         const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', {
           format: 'png',
-          captureBeyondViewport: true,
+          captureBeyondViewport: false,
         });
+        const shotHash = hashBase64(shot.data);
+        if (seenShotHashes.has(shotHash)) {
+          continue;
+        }
+        seenFinalUrls.add(finalUrlKey);
+        seenShotHashes.add(shotHash);
         const shotPath = path.join(outDir, makeSafeName(route.label, `Page ${screenshotPaths.length + 1}`));
         await fs.writeFile(shotPath, Buffer.from(shot.data, 'base64'));
         screenshotPaths.push(shotPath);
         capturedPages.push({
           filePath: shotPath,
-          pageUrl: routeStatus.result?.value?.finalUrl || route.url,
+          pageUrl: finalUrl,
           pageTitle: routeStatus.result?.value?.title || route.label,
         });
         videoFrames.push(shot.data);
@@ -730,6 +773,11 @@ async function captureWebUrl(
         });
         await new Promise((r) => setTimeout(r, 700));
         const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
+        const shotHash = hashBase64(shot.data);
+        if (seenShotHashes.has(shotHash)) {
+          continue;
+        }
+        seenShotHashes.add(shotHash);
         const label = labelRes.result?.value || `View ${i + 1}`;
         const shotPath = path.join(outDir, makeSafeName(label, `View ${i + 1}`));
         await fs.writeFile(shotPath, Buffer.from(shot.data, 'base64'));
@@ -740,18 +788,61 @@ async function captureWebUrl(
       }
     }
 
-    // If still only 1 page (single-page site), capture scrolled + mobile responsive views
+    // If still only 1 page (single-page / portfolio site), capture distinct sections + mobile view
     if (screenshotPaths.length === 1) {
-      await cdp.send('Runtime.evaluate', {
-        expression: `window.scrollTo({ top: Math.max(200, document.body.scrollHeight * 0.45), behavior: 'instant' });`,
+      const sectionMeta = await cdp.send<{
+        result?: { value?: Array<{ label: string; top: number }> };
+      }>('Runtime.evaluate', {
+        returnByValue: true,
+        expression: `(() => {
+          const totalH = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+          const sections = Array.from(document.querySelectorAll('main > section, section[id], [data-section]'));
+          const targets = [];
+          for (let i = 0; i < sections.length && targets.length < 5; i++) {
+            const el = sections[i];
+            const rect = el.getBoundingClientRect();
+            const absTop = Math.round(rect.top + window.scrollY);
+            if (absTop < 250) continue;
+            const rawId = el.getAttribute('id') || el.getAttribute('aria-label') || el.querySelector('h1,h2,h3')?.textContent || ('Section ' + (i + 1));
+            const label = String(rawId).replace(/[-_]+/g, ' ').trim().slice(0, 28) || ('Section ' + (i + 1));
+            targets.push({ label, top: absTop });
+          }
+          if (targets.length === 0 && totalH > 1100) {
+            for (const frac of [0.25, 0.5, 0.75]) {
+              targets.push({ label: 'Section ' + Math.round(frac * 100) + '%', top: Math.round(totalH * frac) });
+            }
+          }
+          return targets;
+        })()`,
       });
-      await new Promise((r) => setTimeout(r, 300));
-      const scrollShot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
-      const scrollPath = path.join(outDir, makeSafeName('Scrolled View', 'Scrolled View'));
-      await fs.writeFile(scrollPath, Buffer.from(scrollShot.data, 'base64'));
-      screenshotPaths.push(scrollPath);
-      capturedPages.push({ filePath: scrollPath, pageUrl: url, pageTitle: `${firstTitle} (Scrolled)` });
-      videoFrames.push(scrollShot.data);
+
+      const targets = sectionMeta.result?.value ?? [];
+      for (let sIdx = 0; sIdx < targets.length && screenshotPaths.length < MAX_SCREENSHOTS; sIdx++) {
+        const target = targets[sIdx];
+        await cdp.send('Runtime.evaluate', {
+          expression: `(() => {
+            window.scrollTo({ top: ${target.top}, behavior: 'instant' });
+            window.dispatchEvent(new Event('scroll'));
+          })()`,
+        });
+        await new Promise((r) => setTimeout(r, 750));
+        const scrollShot = await cdp.send<{ data: string }>('Page.captureScreenshot', {
+          format: 'png',
+          captureBeyondViewport: false,
+        });
+        const shotHash = hashBase64(scrollShot.data);
+        if (seenShotHashes.has(shotHash)) continue;
+        seenShotHashes.add(shotHash);
+        const scrollPath = path.join(outDir, makeSafeName(target.label, `Section ${sIdx + 1}`));
+        await fs.writeFile(scrollPath, Buffer.from(scrollShot.data, 'base64'));
+        screenshotPaths.push(scrollPath);
+        capturedPages.push({
+          filePath: scrollPath,
+          pageUrl: `${url}#${target.label.toLowerCase().replace(/\s+/g, '-')}`,
+          pageTitle: `${firstTitle} — ${target.label}`,
+        });
+        videoFrames.push(scrollShot.data);
+      }
 
       await cdp.send('Emulation.setDeviceMetricsOverride', {
         width: 390,
@@ -760,7 +851,7 @@ async function captureWebUrl(
         mobile: true,
       });
       await cdp.send('Runtime.evaluate', { expression: `window.scrollTo(0, 0);` });
-      await new Promise((r) => setTimeout(r, 350));
+      await new Promise((r) => setTimeout(r, 450));
       const mobileShot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' });
       const mobilePath = path.join(outDir, makeSafeName('Mobile View', 'Mobile View'));
       await fs.writeFile(mobilePath, Buffer.from(mobileShot.data, 'base64'));

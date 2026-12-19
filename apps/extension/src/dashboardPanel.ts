@@ -1652,7 +1652,12 @@ if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: An
       ['flutter', 'dart', 'mobile-app', 'react-native', 'android', 'ios'].includes(
         selected.projectType.toLowerCase(),
       );
-    let detected = (selected?.media ?? []).filter((m) => (!isMobile ? true : m.kind === 'logo'));
+    const hasCapturedWebsite = this.uploadedMedia.some(
+      (m) => m.kind === 'image' && m.captureStatus === 'captured',
+    );
+    let detected = (selected?.media ?? []).filter((m) =>
+      isMobile || hasCapturedWebsite ? m.kind === 'logo' : true,
+    );
     if (isMobile && detected.length > 1) {
       detected = [detected[0]];
     }

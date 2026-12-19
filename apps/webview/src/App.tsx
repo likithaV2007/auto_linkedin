@@ -318,46 +318,46 @@ export function App(): React.ReactElement {
               }
             />
             <ProjectAnalysisPage
-            workspace={state.workspace}
-            projects={state.detectedProjects}
-            selectedProject={selectedProject}
-            aiAnalysis={state.aiAnalysis}
-            aiAnalysisError={state.aiAnalysisError}
-            inaccessibleRoutes={state.inaccessibleRoutes}
-            media={state.projectMedia}
-            projectName={projectName}
-            developedBy={developedBy}
-            teamCrew={teamCrew}
-            brainstorm={brainstorm}
-            isGeneratingPost={isGeneratingPost}
-            onChangeProjectName={setProjectName}
-            onChangeDevelopedBy={setDevelopedBy}
-            onChangeTeamCrew={setTeamCrew}
-            onChangeBrainstorm={setBrainstorm}
-            onSelectProject={(projectId) => vscode.postMessage({ type: 'webview:selectProject', projectId })}
-            onSaveDetails={saveProjectDetails}
-            onGeneratePost={() => generatePost('generate')}
-            onPickMedia={(kind) => vscode.postMessage({ type: 'webview:pickMedia', kind })}
-            onToggleMedia={(mediaId) => vscode.postMessage({ type: 'webview:toggleMedia', mediaId })}
-            onReorderMedia={(mediaId, direction) =>
-              vscode.postMessage({ type: 'webview:reorderMedia', mediaId, direction })
-            }
-            onRemoveMedia={(mediaId) => vscode.postMessage({ type: 'webview:removeMedia', mediaId })}
-            onAnalyseProject={() => {
-              const entry = AI_MODEL_CATALOG.find((p) => p.id === state.aiProvider);
-              if (!state.aiKeyConfigured && entry?.requiresApiKey !== false) {
-                setApiKeyPopup({
-                  provider: state.aiProvider,
-                  message: `Please provide an API key for your use (${entry?.name ?? state.aiProvider}) before analysing a project.`,
-                });
-                return;
+              workspace={state.workspace}
+              projects={state.detectedProjects}
+              selectedProject={selectedProject}
+              aiAnalysis={state.aiAnalysis}
+              aiAnalysisError={state.aiAnalysisError}
+              inaccessibleRoutes={state.inaccessibleRoutes}
+              media={state.projectMedia}
+              projectName={projectName}
+              developedBy={developedBy}
+              teamCrew={teamCrew}
+              brainstorm={brainstorm}
+              isGeneratingPost={isGeneratingPost}
+              onChangeProjectName={setProjectName}
+              onChangeDevelopedBy={setDevelopedBy}
+              onChangeTeamCrew={setTeamCrew}
+              onChangeBrainstorm={setBrainstorm}
+              onSelectProject={(projectId) => vscode.postMessage({ type: 'webview:selectProject', projectId })}
+              onSaveDetails={saveProjectDetails}
+              onGeneratePost={() => generatePost('generate')}
+              onPickMedia={(kind) => vscode.postMessage({ type: 'webview:pickMedia', kind })}
+              onToggleMedia={(mediaId) => vscode.postMessage({ type: 'webview:toggleMedia', mediaId })}
+              onReorderMedia={(mediaId, direction) =>
+                vscode.postMessage({ type: 'webview:reorderMedia', mediaId, direction })
               }
-              setLoadingTitle('Analysing Project');
-              setLoadingText('Scanning project files, logo, and tech stack...');
-              setLoadingProgress(5);
-              vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' });
-            }}
-          />
+              onRemoveMedia={(mediaId) => vscode.postMessage({ type: 'webview:removeMedia', mediaId })}
+              onAnalyseProject={() => {
+                const entry = AI_MODEL_CATALOG.find((p) => p.id === state.aiProvider);
+                if (!state.aiKeyConfigured && entry?.requiresApiKey !== false) {
+                  setApiKeyPopup({
+                    provider: state.aiProvider,
+                    message: `Please provide an API key for your use (${entry?.name ?? state.aiProvider}) before analysing a project.`,
+                  });
+                  return;
+                }
+                setLoadingTitle('Analysing Project');
+                setLoadingText('Scanning project files, logo, and tech stack...');
+                setLoadingProgress(5);
+                vscode.postMessage({ type: 'webview:runCommand', command: 'analyseProject' });
+              }}
+            />
           </div>
         )}
 
@@ -384,52 +384,52 @@ export function App(): React.ReactElement {
               }
             />
             <PostPublishPage
-            selectedProject={selectedProject}
-            activeDraft={activeDraft}
-            draftText={draftText}
-            postStyle={postStyle}
-            targetAudience={targetAudience}
-            postLength={postLength}
-            media={state.projectMedia}
-            linkedinConnected={state.linkedinConnected}
-            linkedinMemberName={state.linkedinMemberName}
-            linkedinAvatarUrl={state.linkedinAvatarUrl}
-            isGeneratingPost={isGeneratingPost}
-            isPublishing={isPublishing}
-            onChangeDraftText={setDraftText}
-            onChangePostStyle={setPostStyle}
-            onChangeTargetAudience={setTargetAudience}
-            onChangePostLength={setPostLength}
-            onGeneratePost={generatePost}
-            onSaveDraft={() => {
-              if (!activeDraft) return;
-              vscode.postMessage({
-                type: 'webview:saveDraft',
-                draftId: activeDraft.draftId,
-                fullText: draftText,
-                hashtags: activeDraft.hashtags,
-              });
-            }}
-            onApproveAndPublish={() => {
-              if (!activeDraft) return;
-              isPublishingRef.current = true;
-              setIsPublishing(true);
-              setIsLoading(true);
-              setLoadingTitle('Publishing to LinkedIn');
-              setLoadingText('Preparing media and submitting your post...');
-              setLoadingProgress(10);
-              vscode.postMessage({
-                type: 'webview:approveAndPublish',
-                draftId: activeDraft.draftId,
-              });
-            }}
-            onToggleMedia={(mediaId) => vscode.postMessage({ type: 'webview:toggleMedia', mediaId })}
-            onReorderMedia={(mediaId, direction) =>
-              vscode.postMessage({ type: 'webview:reorderMedia', mediaId, direction })
-            }
-            onPickMedia={(kind) => vscode.postMessage({ type: 'webview:pickMedia', kind })}
-            onOpenAccount={() => navigate('linkedin-settings')}
-          />
+              selectedProject={selectedProject}
+              activeDraft={activeDraft}
+              draftText={draftText}
+              postStyle={postStyle}
+              targetAudience={targetAudience}
+              postLength={postLength}
+              media={state.projectMedia}
+              linkedinConnected={state.linkedinConnected}
+              linkedinMemberName={state.linkedinMemberName}
+              linkedinAvatarUrl={state.linkedinAvatarUrl}
+              isGeneratingPost={isGeneratingPost}
+              isPublishing={isPublishing}
+              onChangeDraftText={setDraftText}
+              onChangePostStyle={setPostStyle}
+              onChangeTargetAudience={setTargetAudience}
+              onChangePostLength={setPostLength}
+              onGeneratePost={generatePost}
+              onSaveDraft={() => {
+                if (!activeDraft) return;
+                vscode.postMessage({
+                  type: 'webview:saveDraft',
+                  draftId: activeDraft.draftId,
+                  fullText: draftText,
+                  hashtags: activeDraft.hashtags,
+                });
+              }}
+              onApproveAndPublish={() => {
+                if (!activeDraft) return;
+                isPublishingRef.current = true;
+                setIsPublishing(true);
+                setIsLoading(true);
+                setLoadingTitle('Publishing to LinkedIn');
+                setLoadingText('Preparing media and submitting your post...');
+                setLoadingProgress(10);
+                vscode.postMessage({
+                  type: 'webview:approveAndPublish',
+                  draftId: activeDraft.draftId,
+                });
+              }}
+              onToggleMedia={(mediaId) => vscode.postMessage({ type: 'webview:toggleMedia', mediaId })}
+              onReorderMedia={(mediaId, direction) =>
+                vscode.postMessage({ type: 'webview:reorderMedia', mediaId, direction })
+              }
+              onPickMedia={(kind) => vscode.postMessage({ type: 'webview:pickMedia', kind })}
+              onOpenAccount={() => navigate('linkedin-settings')}
+            />
           </div>
         )}
 
