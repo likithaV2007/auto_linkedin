@@ -197,6 +197,7 @@ export function App(): React.ReactElement {
 
   const generatePost = (mode: PostRefinementMode = 'generate') => {
     if (isGeneratingPost || isLoading) return;
+    saveProjectDetails();
     setError(null);
     setIsGeneratingPost(true);
     setLoadingTitle('Preparing LinkedIn Post');

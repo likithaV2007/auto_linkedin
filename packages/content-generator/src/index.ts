@@ -592,8 +592,8 @@ export class PostGenerationService {
       `Post type: ${postTypeLabel}. Target audience: ${audience}. Target length: ${range.minWords}-${range.maxWords} words (${range.label}) in "fullPost".`,
       audienceGuide,
       `Mode: ${modeInstructions[mode]}`,
-      '10-Section Narrative Flow for fullPost: (1) Opening Hook (1-3 crisp lines), (2) Relatable Problem Statement, (3) Project Introduction, (4) 3-5 Key Implemented Features as concise scannable bullets explaining practical benefit, (5) Engineering Challenge & decision/result from real architecture or security evidence, (6) Brief Technology Stack roles ("Under the hood" — no dependency dump), (7) Honest Implementation Progress (distinguish Implemented vs Locally verified vs In development/Planned; never overclaim unverified production status), (8) Closing purpose statement, (9) One natural discussion CTA ending with "?", (10) 3-5 relevant #Hashtags.',
-      `Voice rules: short paragraphs, scannable whitespace, human builder tone. ${getEmojiLimit(options.includeEmojis)} Strictly NO clickbait/hype ("game-changer", "thrilled to announce", "revolutionize", "10x faster"), NO fake stats/users.`,
+      '10-Section Narrative Flow for fullPost: (1) Opening Hook (1-3 crisp lines), (2) Relatable Problem Statement, (3) Project Introduction, (4) 3-5 Key Implemented Features as concise scannable bullets explaining practical benefit, (5) Engineering Challenge & decision/result from real architecture or security evidence, (6) Brief Technology Stack roles ("Under the hood" — no dependency dump), (7) Honest Implementation Progress (distinguish Implemented vs Locally verified vs In development/Planned; never overclaim unverified production status), (8) Closing purpose statement, (9) One natural discussion CTA ending with "?", (10) Clean Links section (include project.appLink if provided, and repositoryUrl if provided) followed by 3-5 relevant #Hashtags.',
+      `Voice rules: short paragraphs separated by blank lines, scannable whitespace, human builder tone. ${getEmojiLimit(options.includeEmojis)} Strictly NO clickbait/hype ("game-changer", "thrilled to announce", "revolutionize", "10x faster"), NO fake stats/users.`,
       'Before choosing the opening hook, generate 3 genuinely different hook alternatives in "hookAlternatives": [{"type":"Problem Focused","text":string},{"type":"Engineering Focused","text":string},{"type":"Product Focused","text":string}], pick the best one as "selectedHook", and open "fullPost" with it.',
       'Return ONLY a valid JSON object matching this schema:',
       '{ "postType": string, "targetAudience": string,',
@@ -629,6 +629,9 @@ export class PostGenerationService {
           languages: project.languages,
           frameworks: project.frameworks,
           gitBranch: project.gitBranch,
+          appLink: /^https?:\/\/\S+$/i.test((options.appLink ?? project.appLink ?? '').trim())
+            ? (options.appLink ?? project.appLink ?? '').trim()
+            : null,
           repositoryUrl: options.githubUrl ?? project.gitRemote ?? null,
           developedBy: options.developedBy || project.developedBy || null,
           teamCrew: options.teamCrew || project.teamCrew || null,
@@ -738,7 +741,39 @@ export class PostGenerationService {
       const hookText = (parsed.selectedHook ?? parsed.hook ?? '').trim();
       const problemText = (parsed.problemStatement ?? parsed.problem ?? '').trim();
       const challengeText = (parsed.engineeringChallenge ?? parsed.developmentJourney ?? '').trim();
-      const fullPost = parsed.fullPost.trim().slice(0, LINKEDIN_MAX_CHARS);
+      const rawAppLink = (options.appLink ?? project.appLink ?? '').trim();
+      const validAppUrl = /^https?:\/\/\S+$/i.test(rawAppLink) ? rawAppLink : null;
+      const validGithubUrl =
+        options.githubUrl && this.validator.isValidGithubUrl(options.githubUrl)
+          ? options.githubUrl
+          : project.gitRemote && this.validator.isValidGithubUrl(project.gitRemote)
+            ? project.gitRemote
+            : null;
+      const missingLinks: string[] = [];
+      if (validAppUrl && !parsed.fullPost.includes(validAppUrl)) {
+        missingLinks.push(options.includeEmojis ? `📲 App Link: ${validAppUrl}` : `App Link: ${validAppUrl}`);
+      }
+      if (validGithubUrl && !parsed.fullPost.includes(validGithubUrl)) {
+        missingLinks.push(options.includeEmojis ? `🔗 Source: ${validGithubUrl}` : `Source: ${validGithubUrl}`);
+      }
+
+      let formattedPost = parsed.fullPost
+        .replace(/[ \t]+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      if (missingLinks.length > 0) {
+        const lines = formattedPost.split('\n');
+        const lastNonEmptyIdx = [...lines].reverse().findIndex((l) => l.trim().length > 0);
+        const actualLastIdx = lastNonEmptyIdx === -1 ? -1 : lines.length - 1 - lastNonEmptyIdx;
+        if (actualLastIdx !== -1 && /^#\S+/.test(lines[actualLastIdx].trim())) {
+          const hashtagLine = lines[actualLastIdx].trim();
+          const body = lines.slice(0, actualLastIdx).join('\n').trimEnd();
+          formattedPost = `${body}\n\n${missingLinks.join('\n')}\n\n${hashtagLine}`;
+        } else {
+          formattedPost = `${formattedPost}\n\n${missingLinks.join('\n')}`;
+        }
+      }
+      const fullPost = formattedPost.slice(0, LINKEDIN_MAX_CHARS);
 
       const fallbackHooks = this.templates.buildHookAlternatives(project, options.includeEmojis, analysis);
       const hookAlternatives: HookAlternative[] =
@@ -801,13 +836,6 @@ export class PostGenerationService {
         lastFailure = [...check.reasons, scoreNote].filter(Boolean).join(' ');
         continue;
       }
-
-      const validGithubUrl =
-        options.githubUrl && this.validator.isValidGithubUrl(options.githubUrl)
-          ? options.githubUrl
-          : project.gitRemote && this.validator.isValidGithubUrl(project.gitRemote)
-            ? project.gitRemote
-            : null;
 
       const now = new Date().toISOString();
       return {
@@ -1037,6 +1065,18 @@ export class PostGenerationService {
       ? this.hashtagGen.generate(technologies, frameworks, TARGET_MAX_HASHTAGS, project.projectType)
       : [];
 
+    const appLinkLine = validAppUrl
+      ? options.includeEmojis
+        ? `📲 App Link: ${validAppUrl}`
+        : `App Link: ${validAppUrl}`
+      : null;
+    const sourceLinkLine = validGithubUrl
+      ? options.includeEmojis
+        ? `🔗 Source: ${validGithubUrl}`
+        : `Source: ${validGithubUrl}`
+      : null;
+    const linkLines = [appLinkLine, sourceLinkLine].filter((line): line is string => Boolean(line));
+
     const paragraphs = [
       hook,
       '',
@@ -1049,10 +1089,9 @@ export class PostGenerationService {
       ...(targetLength.minWords >= 150 ? ['', statusLine] : []),
       ...(options.length === 'long' ? ['', closingStatement] : []),
       ...(options.attachedMediaSummary ? ['', options.attachedMediaSummary] : []),
-      ...(validAppUrl ? ['', `App Link: ${validAppUrl}`] : []),
-      ...(validGithubUrl ? ['', `Source: ${validGithubUrl}`] : []),
       '',
       callToAction,
+      ...(linkLines.length > 0 ? ['', ...linkLines] : []),
       ...(hashtags.length > 0 ? ['', hashtags.join(' ')] : []),
     ];
 

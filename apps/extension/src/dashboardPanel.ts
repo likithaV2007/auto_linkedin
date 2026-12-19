@@ -483,6 +483,7 @@ import CoreGraphics
 import Foundation
 let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
 if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] {
+  var frontIdeId: Int? = nil
   for w in list {
     let owner = (w[kCGWindowOwnerName as String] as? String) ?? ""
     let title = (w[kCGWindowName as String] as? String) ?? ""
@@ -492,8 +493,12 @@ if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: An
       if title.contains(${JSON.stringify(workspaceName)}) {
         if let n = num { print(n); exit(0) }
       }
+      if frontIdeId == nil && title.isEmpty {
+        frontIdeId = num
+      }
     }
   }
+  if let f = frontIdeId { print(f) }
 }`;
       return new Promise<number | null>((resolve) => {
         const proc = childProcess.spawn('/usr/bin/swift', ['-e', swiftCode], {
@@ -571,9 +576,7 @@ if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: An
         return [];
       }
 
-      const windowId = await findIdeWindowId();
-      if (!windowId) return [];
-
+      let windowId: number | null = null;
       for (let i = 0; i < Math.min(3, snippets.length); i += 1) {
         const snip = snippets[i];
         const absFile = path.resolve(workspacePath, snip.filePath);
@@ -585,6 +588,11 @@ if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: An
         });
         await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
         await new Promise((r) => setTimeout(r, 650));
+
+        if (!windowId) {
+          windowId = await findIdeWindowId();
+          if (!windowId) break;
+        }
 
         const cleanName = snip.filePath.replace(/[\\/]+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '');
         const outPath = path.join(backendDir, `ide-${i + 1}-${cleanName}.png`);

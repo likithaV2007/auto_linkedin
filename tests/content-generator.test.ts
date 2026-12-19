@@ -444,4 +444,100 @@ describe('LinkedIn Content Generator (Milestone 06)', () => {
     expect(aiDraft.structuredPost?.qualityScore?.total).toBeGreaterThanOrEqual(80);
     expect(evaluatePostQualityScore(aiDraft.structuredPost!, projects[6].project).total).toBeGreaterThanOrEqual(80);
   });
+
+  it('includes mobile appLink cleanly before hashtags in both fallback and AI-generated posts', async () => {
+    const gen = new PostGenerationService();
+    const appLink = 'https://play.google.com/store/apps/details?id=com.cholacabs.app';
+    const mobileProject: ProjectManifest = {
+      ...sampleProject,
+      projectName: 'CholaCabsApp',
+      projectType: 'flutter',
+      languages: ['Dart', 'Java'],
+      frameworks: ['Flutter'],
+      appLink,
+    };
+
+    const localDraft = gen.generateFromProject(mobileProject, {
+      style: 'new-project-launch',
+      tone: 'professional',
+      length: 'medium',
+      language: 'en',
+      includeHashtags: true,
+      includeEmojis: true,
+      technicalDetail: 'medium',
+      appLink,
+    });
+
+    expect(localDraft.fullText).toContain(`📲 App Link: ${appLink}`);
+    expect(localDraft.fullText.indexOf(`📲 App Link: ${appLink}`)).toBeLessThan(
+      localDraft.fullText.lastIndexOf('#'),
+    );
+
+    const aiCompleter = {
+      id: 'mock-mobile-ai',
+      complete: vi.fn(async () => ({
+        content: JSON.stringify({
+          postType: 'New Project Launch',
+          targetAudience: 'Mobile Developers',
+          hookAlternatives: [
+            { type: 'Problem Focused', text: 'Shipping a reliable mobile app takes more than clean UI.' },
+            { type: 'Engineering Focused', text: 'We rebuilt our mobile release pipeline for faster iteration.' },
+            { type: 'Product Focused', text: 'Meet the mobile experience we just shipped.' },
+          ],
+          selectedHook: 'Shipping a reliable mobile app takes more than clean UI.',
+          problemStatement: 'Users drop off quickly when mobile booking flows feel slow or unpredictable.',
+          projectIntroduction: `${mobileProject.projectName} delivers a fast, structured mobile workflow.`,
+          keyFeatures: [
+            { feature: 'Instant trip booking', benefit: 'reduces taps from launch to confirmation.' },
+            { feature: 'Live status updates', benefit: 'keeps riders informed without manual refreshes.' },
+            { feature: 'Offline-resilient state', benefit: 'preserves progress on spotty mobile networks.' },
+          ],
+          engineeringChallenge:
+            'We kept state synchronization lightweight so low-end devices stay responsive under poor connectivity.',
+          technologyStack: ['TypeScript for predictable application logic'],
+          projectStatus: 'The mobile build is implemented and verified locally.',
+          closingStatement: 'Focused on practical speed and clarity for everyday riders.',
+          callToAction: 'What mobile UX bottleneck do you tackle first in your apps?',
+          hashtags: ['#MobileDev', '#SoftwareEngineering', '#BuildInPublic'],
+          fullPost: [
+            'Shipping a reliable mobile app takes more than clean UI.',
+            '',
+            'Users drop off quickly when mobile booking flows feel slow or unpredictable.',
+            '',
+            `${mobileProject.projectName} delivers a fast, structured mobile workflow.`,
+            '',
+            '- Instant trip booking: reduces taps from launch to confirmation.',
+            '- Live status updates: keeps riders informed without manual refreshes.',
+            '- Offline-resilient state: preserves progress on spotty mobile networks.',
+            '',
+            'What mobile UX bottleneck do you tackle first in your apps?',
+            '',
+            '#MobileDev #SoftwareEngineering #BuildInPublic',
+          ].join('\n'),
+          wordCount: 95,
+        }),
+      })),
+    };
+
+    const aiDraft = await gen.generateWithAiProvider(aiCompleter, mobileProject, {
+      style: 'new-project-launch',
+      tone: 'professional',
+      length: 'medium',
+      language: 'en',
+      includeHashtags: true,
+      includeEmojis: true,
+      technicalDetail: 'medium',
+      appLink,
+    });
+
+    expect(aiCompleter.complete).toHaveBeenCalled();
+    const firstCallArg = (aiCompleter.complete as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
+      userPrompt: string;
+    };
+    expect(firstCallArg.userPrompt).toContain(appLink);
+    expect(aiDraft.fullText).toContain(`📲 App Link: ${appLink}`);
+    expect(aiDraft.fullText.indexOf(`📲 App Link: ${appLink}`)).toBeLessThan(
+      aiDraft.fullText.lastIndexOf('#MobileDev'),
+    );
+  });
 });

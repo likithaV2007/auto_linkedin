@@ -2005,10 +2005,6 @@ async function startTemporaryWebsiteDevServer(
         // still booting
       }
     }
-    const probed = await probeRunningDevServer(workspacePath, targetDir);
-    if (probed) {
-      return { url: probed, close: killTree };
-    }
     await new Promise((r) => setTimeout(r, 500));
   }
 
