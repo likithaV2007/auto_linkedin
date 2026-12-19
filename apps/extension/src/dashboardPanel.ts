@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as childProcess from 'node:child_process';
 import * as crypto from 'node:crypto';
+import { existsSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -371,14 +372,110 @@ export class DashboardPanelManager implements vscode.Disposable {
     snippets: BackendCodeSnippet[],
     outDir: string,
   ): Promise<ProjectMediaItem[]> {
-    if (process.platform !== 'darwin') {
-      return [];
-    }
-
     const backendDir = path.join(outDir, 'project-media', 'backend');
     await fs.mkdir(backendDir, { recursive: true });
     const workspaceName = path.basename(workspacePath);
     const items: ProjectMediaItem[] = [];
+
+    if (process.platform === 'linux') {
+      if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+        return [];
+      }
+      const captureTool = (
+        [
+          { bin: '/usr/bin/gnome-screenshot', args: (p: string) => ['-w', '-f', p] },
+          { bin: '/usr/bin/scrot', args: (p: string) => ['-u', p] },
+          { bin: '/usr/bin/import', args: (p: string) => ['-window', 'root', p] },
+          { bin: '/usr/bin/grim', args: (p: string) => [p] },
+        ] as const
+      ).find((t) => existsSync(t.bin));
+      if (!captureTool) return [];
+
+      try {
+        for (let i = 0; i < Math.min(3, snippets.length); i += 1) {
+          const snip = snippets[i];
+          const absFile = path.resolve(workspacePath, snip.filePath);
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absFile));
+          await vscode.window.showTextDocument(doc, {
+            viewColumn: vscode.ViewColumn.One,
+            preserveFocus: false,
+            preview: true,
+          });
+          await new Promise((r) => setTimeout(r, 450));
+          const cleanName = snip.filePath.replace(/[\\/]+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '');
+          const outPath = path.join(backendDir, `ide-${i + 1}-${cleanName}.png`);
+          const ok = await new Promise<boolean>((resolve) => {
+            const cap = childProcess.spawn(captureTool.bin, captureTool.args(outPath), { stdio: 'ignore' });
+            cap.once('exit', (code) => resolve(code === 0));
+            cap.once('error', () => resolve(false));
+          });
+          if (!ok) continue;
+          const stat = await fs.stat(outPath).catch(() => null);
+          if (!stat || stat.size < 5000) continue;
+          items.push({
+            id: crypto.createHash('sha1').update(`ide:${outPath}`).digest('hex').slice(0, 12),
+            name: `${snip.label}: ${path.basename(snip.filePath)}`,
+            kind: 'image',
+            source: 'uploaded',
+            filePath: outPath,
+            previewUri: '',
+            selected: true,
+            pageTitle: `${snip.label} — ${snip.filePath}`,
+            captureStatus: 'code-visual',
+          });
+        }
+      } finally {
+        this.panel?.reveal(vscode.ViewColumn.One, false);
+      }
+      return items;
+    }
+
+    if (process.platform === 'win32') {
+      try {
+        for (let i = 0; i < Math.min(3, snippets.length); i += 1) {
+          const snip = snippets[i];
+          const absFile = path.resolve(workspacePath, snip.filePath);
+          const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absFile));
+          await vscode.window.showTextDocument(doc, {
+            viewColumn: vscode.ViewColumn.One,
+            preserveFocus: false,
+            preview: true,
+          });
+          await new Promise((r) => setTimeout(r, 450));
+          const cleanName = snip.filePath.replace(/[\\/]+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '');
+          const outPath = path.join(backendDir, `ide-${i + 1}-${cleanName}.png`);
+          const psScript = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $bmp.Save('${outPath.replace(/'/g, "''")}',[System.Drawing.Imaging.ImageFormat]::Png)`;
+          const ok = await new Promise<boolean>((resolve) => {
+            const cap = childProcess.spawn('powershell', ['-NoProfile', '-Command', psScript], {
+              stdio: 'ignore',
+            });
+            cap.once('exit', (code) => resolve(code === 0));
+            cap.once('error', () => resolve(false));
+          });
+          if (!ok) continue;
+          const stat = await fs.stat(outPath).catch(() => null);
+          if (!stat || stat.size < 5000) continue;
+          items.push({
+            id: crypto.createHash('sha1').update(`ide:${outPath}`).digest('hex').slice(0, 12),
+            name: `${snip.label}: ${path.basename(snip.filePath)}`,
+            kind: 'image',
+            source: 'uploaded',
+            filePath: outPath,
+            previewUri: '',
+            selected: true,
+            pageTitle: `${snip.label} — ${snip.filePath}`,
+            captureStatus: 'code-visual',
+          });
+        }
+      } finally {
+        this.panel?.reveal(vscode.ViewColumn.One, false);
+      }
+      return items;
+    }
+
+    if (process.platform !== 'darwin') {
+      return [];
+    }
 
     const findIdeWindowId = async (): Promise<number | null> => {
       const swiftCode = `
@@ -429,8 +526,8 @@ if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: An
       });
     };
 
-    const checkScreenPermission = async (): Promise<boolean> => {
-      const swiftCheck = `import CoreGraphics; print(CGPreflightScreenCaptureAccess() ? "1" : "0")`;
+    const hasPermission = await (async (): Promise<boolean> => {
+      const swiftCheck = `import CoreGraphics; if CGPreflightScreenCaptureAccess() { print("1") } else { _ = CGRequestScreenCaptureAccess(); print("0") }`;
       return new Promise<boolean>((resolve) => {
         const proc = childProcess.spawn('/usr/bin/swift', ['-e', swiftCheck], {
           stdio: ['ignore', 'pipe', 'ignore'],
@@ -456,16 +553,14 @@ if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: An
           resolve(true);
         });
       });
-    };
-
+    })();
     try {
-      const hasPermission = await checkScreenPermission();
       if (!hasPermission) {
         if (!this.screenPermissionPrompted) {
           this.screenPermissionPrompted = true;
           void vscode.window
             .showInformationMessage(
-              'Dev2Share: To capture real IDE screenshots on macOS, add your IDE to System Settings → Privacy & Security → Screen & System Audio Recording (top list) and toggle it ON.',
+              'Dev2Share: To capture real IDE screenshots on macOS, add Antigravity IDE to System Settings → Privacy & Security → Screen & System Audio Recording (top list) and toggle it ON.',
               'Open Screen Recording Settings',
             )
             .then((choice) => {
@@ -542,12 +637,18 @@ if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: An
     const allMedia = projects.flatMap((p) => p.media ?? []);
 
     const displayName = workspaceName || rootProject.projectName;
-    const webTypes = new Set(['react', 'nextjs', 'vue', 'nuxt', 'angular', 'svelte', 'astro', 'website']);
-    const backendTypes = new Set(['nodejs', 'express', 'nestjs', 'fastapi', 'django', 'flask', 'python', 'spring-boot', 'java', 'laravel', 'php', 'go', 'csharp', 'rust']);
-    const hasWeb = projects.some((p) => webTypes.has(p.projectType.toLowerCase()));
-    const hasBackend = projects.some((p) => backendTypes.has(p.projectType.toLowerCase()));
+    const mobileTypes = new Set(['flutter', 'dart', 'react-native', 'android', 'ios', 'mobile-app']);
+    const isMobileRoot = mobileTypes.has(rootProject.projectType.toLowerCase());
+    const webTypes = new Set(['react', 'nextjs', 'vue', 'nuxt', 'angular', 'svelte', 'astro', 'website', 'vite']);
+    const backendTypes = new Set(['nodejs', 'express', 'nestjs', 'fastapi', 'django', 'flask', 'python', 'spring-boot', 'java', 'laravel', 'php', 'go', 'csharp', 'dotnet', 'rust']);
+    const hasWeb =
+      projects.some((p) => webTypes.has(p.projectType.toLowerCase())) ||
+      allFrameworks.some((f) => /^(?:react|next\.?js|vue|nuxt|angular|svelte|astro|vite)$/i.test(f));
+    const hasBackend =
+      projects.some((p) => backendTypes.has(p.projectType.toLowerCase())) ||
+      allFrameworks.some((f) => /^(?:fastapi|django|flask|express|nestjs|spring boot|laravel)$/i.test(f));
     const resolvedType =
-      rootProject.projectType === 'nodejs' && hasWeb && hasBackend
+      !isMobileRoot && hasWeb && hasBackend
         ? 'fullstack'
         : rootProject.projectType;
 

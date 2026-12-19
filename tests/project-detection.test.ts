@@ -99,4 +99,25 @@ describe('Project Detection Engine (Milestone 02)', () => {
     const results = await scanWorkspace(root, 'ws-empty');
     expect(results).toEqual([]);
   });
+
+  it('detects native iOS and Android projects accurately', async () => {
+    const iosRoot = await makeTempDir();
+    await fs.writeFile(
+      path.join(iosRoot, 'Package.swift'),
+      '// swift-tools-version:5.9\nimport PackageDescription\n// SwiftUI app\n',
+    );
+    await fs.writeFile(path.join(iosRoot, 'Info.plist'), '<plist></plist>');
+    const iosResults = await scanWorkspace(iosRoot, 'ws-ios');
+    expect(iosResults).toHaveLength(1);
+    expect(iosResults[0].projectType).toBe('ios');
+    expect(iosResults[0].languages).toContain('Swift');
+
+    const androidRoot = await makeTempDir();
+    await fs.mkdir(path.join(androidRoot, 'app', 'src', 'main'), { recursive: true });
+    await fs.writeFile(path.join(androidRoot, 'build.gradle'), 'plugins { id "com.android.application" }');
+    await fs.writeFile(path.join(androidRoot, 'app', 'src', 'main', 'AndroidManifest.xml'), '<manifest/>');
+    const androidResults = await scanWorkspace(androidRoot, 'ws-android');
+    expect(androidResults.length).toBeGreaterThanOrEqual(1);
+    expect(androidResults.some((r) => r.projectType === 'mobile-app' && r.frameworks.includes('Android'))).toBe(true);
+  });
 });

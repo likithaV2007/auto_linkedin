@@ -20,19 +20,33 @@ function existsSync(p: string): boolean {
 }
 
 function findBrowserExecutable(): string | null {
+  const localAppData = process.env.LOCALAPPDATA ?? '';
   const candidates =
     process.platform === 'win32'
       ? [
           'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+          'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+          ...(localAppData ? [path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')] : []),
           'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
           'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+          'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe',
         ]
       : process.platform === 'darwin'
         ? [
             '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
             '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+            '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+            '/Applications/Chromium.app/Contents/MacOS/Chromium',
           ]
-        : ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge'];
+        : [
+            '/usr/bin/google-chrome',
+            '/usr/bin/google-chrome-stable',
+            '/usr/bin/chromium',
+            '/usr/bin/chromium-browser',
+            '/snap/bin/chromium',
+            '/usr/bin/brave-browser',
+            '/usr/bin/microsoft-edge',
+          ];
 
   return candidates.find((p) => existsSync(p)) ?? null;
 }
@@ -1049,7 +1063,27 @@ export function classifyMediaStrategy(projectType?: string): MediaStrategyKind {
   if (t === 'fullstack') {
     return 'fullstack';
   }
-  if (['website', 'react', 'nextjs', 'vue', 'nuxt', 'angular', 'svelte', 'astro', 'vscode-extension'].includes(t)) {
+  if (
+    [
+      'website',
+      'react',
+      'nextjs',
+      'vue',
+      'nuxt',
+      'angular',
+      'svelte',
+      'sveltekit',
+      'remix',
+      'gatsby',
+      'astro',
+      'vite',
+      'html',
+      'static-web',
+      'vscode-extension',
+      'electron',
+      'tauri',
+    ].includes(t)
+  ) {
     return 'website';
   }
   if (
@@ -1069,6 +1103,14 @@ export function classifyMediaStrategy(projectType?: string): MediaStrategyKind {
       'csharp',
       'dotnet',
       'rust',
+      'ruby',
+      'rails',
+      'kotlin',
+      'swift',
+      'cli',
+      'library',
+      'c',
+      'cpp',
     ].includes(t)
   ) {
     return 'backend';
@@ -1577,12 +1619,47 @@ function resolveToolExecutable(tool: string): string {
   return tool;
 }
 
+async function resolveWebsiteProjectRoot(workspacePath: string): Promise<string> {
+  const rootPkg = path.join(workspacePath, 'package.json');
+  if (existsSync(rootPkg)) {
+    try {
+      const pkg = JSON.parse(await fs.readFile(rootPkg, 'utf8')) as {
+        scripts?: Record<string, string>;
+      };
+      if (pkg.scripts?.dev || pkg.scripts?.start || pkg.scripts?.preview) {
+        return workspacePath;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  for (const sub of ['frontend', 'client', 'web', 'apps/web', 'apps/frontend', 'demo-job-portal']) {
+    const candidateDir = path.join(workspacePath, sub);
+    const subPkg = path.join(candidateDir, 'package.json');
+    if (existsSync(subPkg)) {
+      try {
+        const pkg = JSON.parse(await fs.readFile(subPkg, 'utf8')) as {
+          scripts?: Record<string, string>;
+        };
+        if (pkg.scripts?.dev || pkg.scripts?.start || pkg.scripts?.preview) {
+          return candidateDir;
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return workspacePath;
+}
+
 async function startTemporaryWebsiteDevServer(
   workspacePath: string,
   onProgress?: (percent: number, stageText: string) => void,
   onRequestInstallDependencies?: (packageManager: string) => Promise<boolean>,
 ): Promise<{ url: string; close: () => void } | null> {
-  const pkgPath = path.join(workspacePath, 'package.json');
+  const targetDir = await resolveWebsiteProjectRoot(workspacePath);
+  const pkgPath = path.join(targetDir, 'package.json');
   const enrichedEnv = buildEnrichedEnv();
   let command: string | null = null;
   let args: string[] = [];
@@ -1603,14 +1680,14 @@ async function startTemporaryWebsiteDevServer(
     }
     if (!scriptName) return null;
 
-    const pm = existsSync(path.join(workspacePath, 'pnpm-lock.yaml'))
+    const pm = existsSync(path.join(targetDir, 'pnpm-lock.yaml'))
       ? 'pnpm'
-      : existsSync(path.join(workspacePath, 'yarn.lock'))
+      : existsSync(path.join(targetDir, 'yarn.lock'))
         ? 'yarn'
         : 'npm';
 
     // Check dependencies before trying to boot server; ask user permission before installing
-    if (!existsSync(path.join(workspacePath, 'node_modules'))) {
+    if (!existsSync(path.join(targetDir, 'node_modules'))) {
       if (!onRequestInstallDependencies) {
         return null;
       }
@@ -1621,7 +1698,7 @@ async function startTemporaryWebsiteDevServer(
       onProgress?.(46, `Installing website dependencies with ${pm}...`);
       const installOk = await new Promise<boolean>((resolve) => {
         const inst = childProcess.spawn(resolveToolExecutable(pm), ['install'], {
-          cwd: workspacePath,
+          cwd: targetDir,
           env: enrichedEnv,
           stdio: 'ignore',
         });
@@ -1646,7 +1723,7 @@ async function startTemporaryWebsiteDevServer(
   let spawnFailed = false;
   try {
     proc = childProcess.spawn(command, args, {
-      cwd: workspacePath,
+      cwd: targetDir,
       env: enrichedEnv,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -1722,6 +1799,7 @@ export async function autoCaptureProjectMediaDetailed(
     projectType?: string;
     maxPages?: number;
     skipVideo?: boolean;
+    skipProbeRunningDevServer?: boolean;
     onRequestInstallDependencies?: (packageManager: string) => Promise<boolean>;
     captureBackendIdeScreenshots?: (
       snippets: BackendCodeSnippet[],
@@ -1757,17 +1835,19 @@ export async function autoCaptureProjectMediaDetailed(
   try {
     // 1. Website / Full-stack / Extension UI strategy
     if (strategy === 'website' || strategy === 'fullstack') {
-      const staticRoutes = await discoverStaticWebsiteRoutes(workspacePath);
+      const websiteRoot = await resolveWebsiteProjectRoot(workspacePath);
+      const staticRoutes = await discoverStaticWebsiteRoutes(websiteRoot);
       const isExtensionProj =
         (options.projectType ?? '').toLowerCase() === 'vscode-extension' ||
         existsSync(path.join(workspacePath, 'apps', 'extension', 'dist', 'webview', 'index.js')) ||
         existsSync(path.join(workspacePath, 'apps', 'webview', 'dist', 'index.js')) ||
         existsSync(path.join(workspacePath, 'dist', 'webview', 'index.js'));
 
-      const runningUrl = isExtensionProj ? null : await probeRunningDevServer();
+      const runningUrl =
+        isExtensionProj || options.skipProbeRunningDevServer ? null : await probeRunningDevServer();
       let targetUrl = runningUrl;
       if (!targetUrl && isExtensionProj) {
-        staticServer = await startStaticPreviewServer(workspacePath);
+        staticServer = await startStaticPreviewServer(websiteRoot);
         targetUrl = staticServer?.url ?? null;
       }
       if (!targetUrl) {
@@ -1779,7 +1859,7 @@ export async function autoCaptureProjectMediaDetailed(
         targetUrl = staticServer?.url ?? null;
       }
       if (!targetUrl) {
-        staticServer = await startStaticPreviewServer(workspacePath);
+        staticServer = await startStaticPreviewServer(websiteRoot);
         targetUrl = staticServer?.url ?? null;
       }
 

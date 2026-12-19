@@ -190,6 +190,7 @@ describe('Website Discovery & Media Strategy Classification', () => {
       projectType: 'website',
       maxPages: 6,
       skipVideo: true,
+      skipProbeRunningDevServer: true,
     });
     const capturedImages = res.items.filter((m) => m.kind === 'image');
     if (capturedImages.length > 0) {
@@ -197,6 +198,53 @@ describe('Website Discovery & Media Strategy Classification', () => {
       expect(capturedImages.some((i) => i.pageTitle === 'Home Hub' || i.pageTitle === 'Features Page')).toBe(true);
       expect(res.inaccessibleRoutes.some((r) => r.route.includes('missing.html') || r.route.includes('/login'))).toBe(true);
     }
+  });
+
+  it('captures frontend website pages in a fullstack workspace with backend/ and frontend/ subfolders', async () => {
+    const fsRoot = await makeTempDir('d2s-fullstack-sub-');
+    await fs.mkdir(path.join(fsRoot, 'backend', 'app'), { recursive: true });
+    await fs.mkdir(path.join(fsRoot, 'frontend', 'dist'), { recursive: true });
+    await fs.writeFile(path.join(fsRoot, 'backend', 'requirements.txt'), 'fastapi\nuvicorn\n');
+    await fs.writeFile(
+      path.join(fsRoot, 'backend', 'app', 'main.py'),
+      'from fastapi import FastAPI\napp = FastAPI()\n@app.get("/health")\ndef health():\n    return {"ok": True}\n',
+    );
+    await fs.writeFile(
+      path.join(fsRoot, 'frontend', 'package.json'),
+      JSON.stringify({ name: 'frontend', scripts: { preview: 'vite preview' }, dependencies: { react: '^18.3.1' } }),
+    );
+    await fs.writeFile(
+      path.join(fsRoot, 'frontend', 'dist', 'index.html'),
+      '<!doctype html><html><head><title>CareerPilot Portal</title></head><body><h1>CareerPilot Frontend</h1></body></html>',
+    );
+
+    const res = await autoCaptureProjectMediaDetailed(fsRoot, {
+      projectType: 'fullstack',
+      maxPages: 4,
+      skipVideo: true,
+      skipProbeRunningDevServer: true,
+    });
+    const websiteShots = res.items.filter(
+      (i) => i.captureStatus === 'captured' && i.filePath.includes(path.join('project-media', 'website')),
+    );
+    if (websiteShots.length > 0) {
+      expect(websiteShots.some((i) => i.pageTitle === 'CareerPilot Portal')).toBe(true);
+    }
+    const codeVisuals = res.items.filter((i) => i.captureStatus === 'code-visual');
+    expect(codeVisuals.length).toBeGreaterThan(0);
+  });
+
+  it('classifies all supported tech stacks (web, mobile, backend, CLI, extension, fullstack)', () => {
+    for (const webType of ['react', 'nextjs', 'vue', 'nuxt', 'angular', 'svelte', 'astro', 'vite', 'vscode-extension', 'electron']) {
+      expect(classifyMediaStrategy(webType)).toBe('website');
+    }
+    for (const mobileType of ['flutter', 'dart', 'android', 'ios', 'react-native']) {
+      expect(classifyMediaStrategy(mobileType)).toBe('mobile');
+    }
+    for (const backendType of ['nodejs', 'express', 'nestjs', 'fastapi', 'django', 'flask', 'spring-boot', 'go', 'rust', 'laravel', 'dotnet', 'cli']) {
+      expect(classifyMediaStrategy(backendType)).toBe('backend');
+    }
+    expect(classifyMediaStrategy('fullstack')).toBe('fullstack');
   });
 });
 

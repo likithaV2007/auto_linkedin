@@ -16,12 +16,14 @@ import { GoProjectDetector } from './adapters/goAdapter';
 import { PhpProjectDetector } from './adapters/phpAdapter';
 import { DotNetProjectDetector } from './adapters/dotnetAdapter';
 import { AndroidNativeProjectDetector } from './adapters/androidAdapter';
+import { IosNativeProjectDetector } from './adapters/iosAdapter';
 
 export const DEFAULT_DETECTORS: ProjectDetector[] = [
   new NodeProjectDetector(),
   new PythonProjectDetector(),
   new FlutterDartProjectDetector(),
   new AndroidNativeProjectDetector(),
+  new IosNativeProjectDetector(),
   new JavaProjectDetector(),
   new RustProjectDetector(),
   new GoProjectDetector(),
