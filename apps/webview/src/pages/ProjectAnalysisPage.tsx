@@ -58,7 +58,7 @@ export function ProjectAnalysisPage({
   selectedProject,
   aiAnalysis,
   aiAnalysisError,
-  inaccessibleRoutes = [],
+  inaccessibleRoutes: _inaccessibleRoutes = [],
   media,
   projectName,
   developedBy,
@@ -564,19 +564,6 @@ export function ProjectAnalysisPage({
                 </div>
               </div>
             ))}
-          </div>
-        )}
-
-        {inaccessibleRoutes.length > 0 && (
-          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-200 space-y-1">
-            <p className="font-semibold">Skipped or Inaccessible Routes ({inaccessibleRoutes.length})</p>
-            <ul className="list-disc pl-4 space-y-0.5">
-              {inaccessibleRoutes.slice(0, 6).map((r, i) => (
-                <li key={i}>
-                  <span className="font-mono">{r.route}</span> — {r.reason}
-                </li>
-              ))}
-            </ul>
           </div>
         )}
       </section>

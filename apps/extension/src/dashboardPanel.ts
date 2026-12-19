@@ -483,20 +483,17 @@ import CoreGraphics
 import Foundation
 let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
 if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] {
-  var fallbackId: Int? = nil
   for w in list {
     let owner = (w[kCGWindowOwnerName as String] as? String) ?? ""
     let title = (w[kCGWindowName as String] as? String) ?? ""
     let layer = (w[kCGWindowLayer as String] as? Int) ?? 1
     let num = w[kCGWindowNumber as String] as? Int
     if layer == 0 && (owner.contains("Antigravity") || owner.contains("Electron") || owner.contains("Code")) {
-      if fallbackId == nil { fallbackId = num }
       if title.contains(${JSON.stringify(workspaceName)}) {
         if let n = num { print(n); exit(0) }
       }
     }
   }
-  if let f = fallbackId { print(f) }
 }`;
       return new Promise<number | null>((resolve) => {
         const proc = childProcess.spawn('/usr/bin/swift', ['-e', swiftCode], {
@@ -586,7 +583,8 @@ if let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: An
           preserveFocus: false,
           preview: true,
         });
-        await new Promise((r) => setTimeout(r, 450));
+        await vscode.commands.executeCommand('workbench.action.focusActiveEditorGroup');
+        await new Promise((r) => setTimeout(r, 650));
 
         const cleanName = snip.filePath.replace(/[\\/]+/g, '_').replace(/[^a-zA-Z0-9_.-]/g, '');
         const outPath = path.join(backendDir, `ide-${i + 1}-${cleanName}.png`);
